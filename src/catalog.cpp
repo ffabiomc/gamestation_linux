@@ -10,9 +10,11 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 namespace fs = std::filesystem;
@@ -23,13 +25,32 @@ constexpr const char* url =
 constexpr const char* digest = "43ae426d0312dd0cd7899a2d691428c6b37d79e13e9061f51fbbc880221890f4";
 constexpr curl_off_t zip_size = 383842695;
 
+struct Game {
+    std::string title;
+    std::string description;
+    std::string genre;
+    std::string cover;
+};
+
+struct Category {
+    GtkWidget* section;
+    std::vector<GtkWidget*> cards;
+};
+
 struct Catalog {
     fs::path root = fs::path(g_get_user_data_dir()) / "gamestation" / "snes-1.0.0";
     GtkProgressBar* progress{};
     GtkLabel* status{};
     GtkWidget* retry{};
     GtkSearchEntry* search{};
-    GtkFlowBox* games{};
+    GtkStack* pages{};
+    GtkBox* sections{};
+    GtkWidget* featured{};
+    GtkWidget* details{};
+    GtkWidget* back{};
+    GtkWidget* return_focus{};
+    GtkLabel* empty{};
+    std::vector<Category> categories;
     std::atomic<double> fraction{0};
     std::atomic<bool> extracting{false};
     bool running = false;
@@ -147,6 +168,133 @@ void install(Catalog& catalog) {
         throw std::runtime_error("Não foi possível concluir a instalação do catálogo.");
 }
 
+GtkWidget* label(const char* text, const char* style = nullptr) {
+    auto* widget = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(widget), 0);
+    if (style) gtk_widget_add_css_class(widget, style);
+    return widget;
+}
+
+GtkWidget* cover(const Catalog& catalog, const Game& game, int width, int height) {
+    auto* picture = gtk_picture_new();
+    gtk_widget_set_size_request(picture, width, height);
+    gtk_widget_add_css_class(picture, "game-cover");
+    gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_CONTAIN);
+    if (safe_path(game.cover)) {
+        auto* pixels = gdk_pixbuf_new_from_file_at_scale(
+            (catalog.root / game.cover).c_str(), width, height, true, nullptr);
+        if (pixels) {
+            auto* texture = gdk_texture_new_for_pixbuf(pixels);
+            gtk_picture_set_paintable(GTK_PICTURE(picture), GDK_PAINTABLE(texture));
+            g_object_unref(texture);
+            g_object_unref(pixels);
+        }
+    }
+    return picture;
+}
+
+void return_to_catalog(Catalog& catalog) {
+    gtk_stack_set_visible_child_name(catalog.pages, "browse");
+    gtk_window_set_title(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages))), "GameStation");
+    if (catalog.return_focus) gtk_widget_grab_focus(catalog.return_focus);
+}
+
+void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
+    catalog.return_focus = source;
+    auto* box = GTK_BOX(catalog.details);
+    while (auto* child = gtk_widget_get_first_child(catalog.details)) gtk_box_remove(box, child);
+
+    catalog.back = gtk_button_new_with_label("‹  Voltar");
+    gtk_widget_set_halign(catalog.back, GTK_ALIGN_START);
+    g_signal_connect(catalog.back, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        return_to_catalog(*static_cast<Catalog*>(data));
+    }), &catalog);
+    gtk_box_append(box, catalog.back);
+
+    auto* layout = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 28);
+    gtk_box_append(box, layout);
+    auto* art = cover(catalog, game, 300, 212);
+    gtk_widget_set_valign(art, GTK_ALIGN_START);
+    gtk_box_append(GTK_BOX(layout), art);
+
+    auto* info = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    gtk_widget_set_hexpand(info, true);
+    gtk_box_append(GTK_BOX(layout), info);
+    auto* name = label(game.title.c_str(), "game-title");
+    gtk_label_set_wrap(GTK_LABEL(name), true);
+    gtk_box_append(GTK_BOX(info), name);
+    auto console = "SNES  ·  " + game.genre;
+    gtk_box_append(GTK_BOX(info), label(console.c_str(), "muted"));
+
+    auto* description = label(game.description.c_str());
+    gtk_label_set_wrap(GTK_LABEL(description), true);
+    gtk_box_append(GTK_BOX(info), description);
+    auto* status = label("Disponível offline", "offline");
+    gtk_box_append(GTK_BOX(info), status);
+    auto* play = gtk_button_new_with_label("Jogar");
+    gtk_widget_set_halign(play, GTK_ALIGN_START);
+    gtk_widget_set_sensitive(play, false);
+    gtk_box_append(GTK_BOX(info), play);
+    gtk_box_append(GTK_BOX(info), label("Emulador SNES em desenvolvimento", "muted"));
+
+    gtk_stack_set_visible_child_name(catalog.pages, "details");
+    auto window_title = game.title + " — GameStation";
+    gtk_window_set_title(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages))), window_title.c_str());
+    gtk_widget_grab_focus(catalog.back);
+}
+
+GtkWidget* game_button(Catalog& catalog, const Game& game, bool featured) {
+    auto* button = gtk_button_new();
+    gtk_widget_add_css_class(button, featured ? "featured-game" : "game-card");
+    gtk_widget_set_cursor_from_name(button, "pointer");
+    auto* body = gtk_box_new(featured ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL, featured ? 22 : 8);
+    gtk_button_set_child(GTK_BUTTON(button), body);
+    auto* art = cover(catalog, game, featured ? 230 : 174, featured ? 162 : 122);
+    gtk_box_append(GTK_BOX(body), art);
+    auto* name = label(game.title.c_str(), featured ? "game-title" : "card-title");
+    gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(name), featured ? 25 : 18);
+    if (featured) {
+        auto* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+        gtk_box_append(GTK_BOX(body), text);
+        gtk_box_append(GTK_BOX(text), name);
+        auto metadata = "SNES  ·  " + game.genre;
+        gtk_box_append(GTK_BOX(text), label(metadata.c_str(), "muted"));
+        gtk_box_append(GTK_BOX(text), label("Ver detalhes  ›", "offline"));
+    } else {
+        gtk_box_append(GTK_BOX(body), name);
+    }
+    g_object_set_data_full(G_OBJECT(button), "game", new Game(game), [](gpointer data) {
+        delete static_cast<Game*>(data);
+    });
+    g_object_set_data_full(G_OBJECT(button), "search-title", g_utf8_casefold(game.title.c_str(), -1), g_free);
+    g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* selected, gpointer data) {
+        auto* game = static_cast<Game*>(g_object_get_data(G_OBJECT(selected), "game"));
+        open_details(*static_cast<Catalog*>(data), *game, GTK_WIDGET(selected));
+    }), &catalog);
+    return button;
+}
+
+void filter_games(Catalog& catalog) {
+    auto* query = g_utf8_casefold(gtk_editable_get_text(GTK_EDITABLE(catalog.search)), -1);
+    bool any = false;
+    if (catalog.featured) gtk_widget_set_visible(catalog.featured, !*query);
+    for (const auto& category : catalog.categories) {
+        bool visible = false;
+        for (auto* card : category.cards) {
+            const auto* title = static_cast<const char*>(g_object_get_data(G_OBJECT(card), "search-title"));
+            bool match = !*query || g_strstr_len(title, -1, query);
+            gtk_widget_set_visible(card, match);
+            visible |= match;
+        }
+        gtk_widget_set_visible(category.section, visible);
+        any |= visible;
+    }
+    gtk_widget_set_visible(GTK_WIDGET(catalog.empty), !any && *query);
+    g_free(query);
+}
+
 void display_games(Catalog& catalog) {
     auto* parser = json_parser_new();
     auto manifest = catalog.root / "catalogo.json";
@@ -158,33 +306,43 @@ void display_games(Catalog& catalog) {
         g_object_unref(parser);
         return;
     }
+    std::map<std::string, std::vector<Game>> genres;
     for (guint i = 0; i < json_array_get_length(list); ++i) {
-        auto* game = json_array_get_object_element(list, i);
-        if (!game) continue;
-        const char* title = json_object_get_string_member_with_default(game, "titulo", "");
-        const char* description = json_object_get_string_member_with_default(game, "descricao", "");
-        fs::path cover = json_object_get_string_member_with_default(game, "capa", "");
-        auto* card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-        gtk_widget_set_size_request(card, 168, -1);
-        if (safe_path(cover)) {
-            auto* picture = gtk_picture_new_for_filename((catalog.root / cover).c_str());
-            gtk_widget_set_size_request(picture, 168, 115);
-            gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_CONTAIN);
-            gtk_box_append(GTK_BOX(card), picture);
+        auto* item = json_array_get_object_element(list, i);
+        if (!item) continue;
+        Game game{
+            json_object_get_string_member_with_default(item, "titulo", ""),
+            json_object_get_string_member_with_default(item, "descricao", ""),
+            json_object_get_string_member_with_default(item, "genero", "Outros jogos"),
+            json_object_get_string_member_with_default(item, "capa", "")
+        };
+        if (game.title.empty()) continue;
+        if (!catalog.featured) {
+            catalog.featured = game_button(catalog, game, true);
+            gtk_box_append(catalog.sections, catalog.featured);
         }
-        auto* label = gtk_label_new(title);
-        gtk_label_set_wrap(GTK_LABEL(label), true);
-        gtk_label_set_max_width_chars(GTK_LABEL(label), 22);
-        gtk_box_append(GTK_BOX(card), label);
-        gtk_widget_set_tooltip_text(card, description);
-        gtk_flow_box_append(catalog.games, card);
-        auto* child = gtk_widget_get_parent(card);
-        g_object_set_data_full(G_OBJECT(child), "title", g_utf8_casefold(title, -1), g_free);
+        genres[game.genre].push_back(std::move(game));
     }
-    gtk_flow_box_invalidate_filter(catalog.games);
-    auto status = std::to_string(json_array_get_length(list)) + " jogos SNES disponíveis offline";
-    gtk_label_set_text(catalog.status, status.c_str());
-    gtk_widget_set_visible(GTK_WIDGET(catalog.search), true);
+    for (const auto& [name, games] : genres) {
+        auto* section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+        gtk_box_append(catalog.sections, section);
+        gtk_box_append(GTK_BOX(section), label(name.c_str(), "section-title"));
+        auto* scroll = gtk_scrolled_window_new();
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+        gtk_box_append(GTK_BOX(section), scroll);
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), row);
+        Category category{section, {}};
+        for (const auto& game : games) {
+            auto* card = game_button(catalog, game, false);
+            gtk_box_append(GTK_BOX(row), card);
+            category.cards.push_back(card);
+        }
+        catalog.categories.push_back(std::move(category));
+    }
+    gtk_widget_set_visible(GTK_WIDGET(catalog.status), genres.empty());
+    gtk_label_set_text(catalog.status, "Nenhum jogo no catálogo.");
+    gtk_widget_set_visible(GTK_WIDGET(catalog.search), !genres.empty());
     g_object_unref(parser);
 }
 
@@ -232,48 +390,67 @@ void begin(GtkWidget* page) {
 }
 
 GtkWidget* create_catalog_page() {
-    auto* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    auto* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     auto* catalog = new Catalog;
     g_object_set_data_full(G_OBJECT(page), "catalog", catalog, [](gpointer data) {
         delete static_cast<Catalog*>(data);
     });
-    gtk_widget_set_margin_start(page, 16);
-    gtk_widget_set_margin_end(page, 16);
-    gtk_widget_set_margin_top(page, 12);
-    catalog->status = GTK_LABEL(gtk_label_new(""));
-    gtk_label_set_wrap(catalog->status, true);
-    gtk_box_append(GTK_BOX(page), GTK_WIDGET(catalog->status));
-    catalog->progress = GTK_PROGRESS_BAR(gtk_progress_bar_new());
-    gtk_progress_bar_set_show_text(catalog->progress, true);
-    gtk_box_append(GTK_BOX(page), GTK_WIDGET(catalog->progress));
-    gtk_widget_set_visible(GTK_WIDGET(catalog->progress), false);
-    catalog->retry = gtk_button_new_with_label("Tentar novamente");
-    gtk_box_append(GTK_BOX(page), catalog->retry);
-    gtk_widget_set_visible(catalog->retry, false);
-    g_signal_connect_swapped(catalog->retry, "clicked", G_CALLBACK(begin), page);
+    catalog->pages = GTK_STACK(gtk_stack_new());
+    gtk_widget_set_vexpand(GTK_WIDGET(catalog->pages), true);
+    gtk_stack_set_transition_type(catalog->pages, GTK_STACK_TRANSITION_TYPE_CROSSFADE);
+    gtk_box_append(GTK_BOX(page), GTK_WIDGET(catalog->pages));
+
+    auto* browse = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_add_css_class(browse, "catalog-page");
+    gtk_stack_add_named(catalog->pages, browse, "browse");
     catalog->search = GTK_SEARCH_ENTRY(gtk_search_entry_new());
     g_object_set(catalog->search, "placeholder-text", "Buscar jogo", nullptr);
-    gtk_box_append(GTK_BOX(page), GTK_WIDGET(catalog->search));
     gtk_widget_set_visible(GTK_WIDGET(catalog->search), false);
+    gtk_box_append(GTK_BOX(browse), GTK_WIDGET(catalog->search));
+    g_signal_connect(catalog->search, "search-changed", G_CALLBACK(+[](GtkSearchEntry*, gpointer data) {
+        filter_games(*static_cast<Catalog*>(data));
+    }), catalog);
+
+    catalog->status = GTK_LABEL(label("", "muted"));
+    gtk_label_set_wrap(catalog->status, true);
+    gtk_box_append(GTK_BOX(browse), GTK_WIDGET(catalog->status));
+    catalog->progress = GTK_PROGRESS_BAR(gtk_progress_bar_new());
+    gtk_progress_bar_set_show_text(catalog->progress, true);
+    gtk_box_append(GTK_BOX(browse), GTK_WIDGET(catalog->progress));
+    gtk_widget_set_visible(GTK_WIDGET(catalog->progress), false);
+    catalog->retry = gtk_button_new_with_label("Tentar novamente");
+    gtk_box_append(GTK_BOX(browse), catalog->retry);
+    gtk_widget_set_visible(catalog->retry, false);
+    g_signal_connect_swapped(catalog->retry, "clicked", G_CALLBACK(begin), page);
+    catalog->empty = GTK_LABEL(label("Nenhum jogo encontrado.", "muted"));
+    gtk_widget_set_visible(GTK_WIDGET(catalog->empty), false);
+    gtk_box_append(GTK_BOX(browse), GTK_WIDGET(catalog->empty));
+
     auto* scroll = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(scroll, true);
-    gtk_box_append(GTK_BOX(page), scroll);
-    catalog->games = GTK_FLOW_BOX(gtk_flow_box_new());
-    gtk_flow_box_set_selection_mode(catalog->games, GTK_SELECTION_NONE);
-    gtk_flow_box_set_min_children_per_line(catalog->games, 1);
-    gtk_flow_box_set_column_spacing(catalog->games, 12);
-    gtk_flow_box_set_row_spacing(catalog->games, 12);
-    gtk_widget_set_valign(GTK_WIDGET(catalog->games), GTK_ALIGN_START);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), GTK_WIDGET(catalog->games));
-    gtk_flow_box_set_filter_func(catalog->games, [](GtkFlowBoxChild* child, gpointer data) -> gboolean {
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_box_append(GTK_BOX(browse), scroll);
+    catalog->sections = GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL, 24));
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), GTK_WIDGET(catalog->sections));
+
+    auto* detail_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(detail_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    catalog->details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
+    gtk_widget_add_css_class(catalog->details, "catalog-page");
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(detail_scroll), catalog->details);
+    gtk_stack_add_named(catalog->pages, detail_scroll, "details");
+
+    auto* keys = gtk_event_controller_key_new();
+    gtk_widget_add_controller(page, keys);
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key,
+            guint, GdkModifierType, gpointer data) -> gboolean {
         auto& value = *static_cast<Catalog*>(data);
-        const auto* title = static_cast<const char*>(g_object_get_data(G_OBJECT(child), "title"));
-        auto* query = g_utf8_casefold(gtk_editable_get_text(GTK_EDITABLE(value.search)), -1);
-        bool match = !*query || (title && g_strstr_len(title, -1, query));
-        g_free(query);
-        return match;
-    }, catalog, nullptr);
-    g_signal_connect_swapped(catalog->search, "search-changed", G_CALLBACK(gtk_flow_box_invalidate_filter), catalog->games);
+        if (key != GDK_KEY_Escape || g_strcmp0(gtk_stack_get_visible_child_name(value.pages), "details"))
+            return FALSE;
+        return_to_catalog(value);
+        return TRUE;
+    }), catalog);
+
     g_signal_connect(page, "map", G_CALLBACK(+[](GtkWidget* widget, gpointer) {
         auto& value = *static_cast<Catalog*>(g_object_get_data(G_OBJECT(widget), "catalog"));
         if (g_object_get_data(G_OBJECT(widget), "mapped")) return;

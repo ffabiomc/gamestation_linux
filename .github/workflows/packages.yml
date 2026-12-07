@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev xvfb xauth
+          sudo apt-get install -y libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev xvfb xauth xdotool
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -61,12 +61,23 @@ jobs:
         run: |
           export XDG_DATA_HOME="$RUNNER_TEMP/gamestation-data"
           mkdir -p "$XDG_DATA_HOME/gamestation/snes-1.0.0"
-          echo '{"jogos":[]}' > "$XDG_DATA_HOME/gamestation/snes-1.0.0/catalogo.json"
+          echo '{"jogos":[{"titulo":"Jogo de teste","genero":"Plataforma","descricao":"Catálogo de teste"}]}' > "$XDG_DATA_HOME/gamestation/snes-1.0.0/catalogo.json"
           image=(dist/appimage/*.AppImage)
           "${image[0]}" --help
-          status=0
-          timeout 10s xvfb-run -a "${image[0]}" || status=$?
-          test "$status" -eq 124
+          export G_DEBUG=fatal-criticals
+          timeout 30s xvfb-run -a bash -euc '
+            "$1" &
+            app=$!
+            trap "kill $app 2>/dev/null || true" EXIT
+            window=$(xdotool search --sync --onlyvisible --name "^GameStation$")
+            xdotool windowfocus --sync "$window"
+            xdotool mousemove --window "$window" 125 175 click 1
+            xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
+            xdotool key Escape
+            xdotool search --sync --onlyvisible --name "^GameStation$"
+            xdotool key Return
+            xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
+          ' smoke "${image[0]}"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-deb-appimage
@@ -124,7 +135,7 @@ jobs:
           test "${#packages[@]}" -eq 3
           sha256sum "${packages[@]}" > SHA256SUMS
           cat > notes.md <<'NOTES'
-          Prévia do GameStation para Linux x86_64. Inclui catálogo SNES offline, busca e configuração de teclado e joysticks. A emulação ainda está em desenvolvimento.
+          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. A emulação ainda está em desenvolvimento.
 
           - **.deb** para Ubuntu 24.04 e distribuições compatíveis
           - **.rpm** para Fedora 44 e versões compatíveis

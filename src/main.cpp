@@ -180,17 +180,57 @@ void activate(GtkApplication* app, gpointer) {
         delete static_cast<Controls*>(data);
     });
     gtk_window_set_title(GTK_WINDOW(window), title);
-    gtk_window_set_default_size(GTK_WINDOW(window), 720, 560);
+    gtk_window_set_default_size(GTK_WINDOW(window), 1100, 720);
+    gtk_widget_add_css_class(window, "gamestation");
 
     auto* css = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(css, ".indicator { padding: 6px; border-radius: 6px; }"
-        ".pressed { background: #075985; color: white; }", -1);
+    gtk_css_provider_load_from_data(css, R"CSS(
+        window.gamestation, .gamestation viewport, .gamestation scrolledwindow {
+            background-color: #08090b;
+            color: #f5f7fa;
+        }
+        .gamestation headerbar {
+            background: #08090b;
+            color: #f5f7fa;
+            box-shadow: none;
+            border-bottom: 1px solid #20242a;
+            padding: 9px 16px;
+        }
+        .gamestation .brand { font-size: 24px; font-weight: 800; }
+        .gamestation .catalog-page { padding: 18px 24px 24px; }
+        .gamestation .game-title { font-weight: 800; font-size: 27px; }
+        .gamestation .section-title { font-weight: 700; font-size: 20px; }
+        .gamestation .muted { color: #abb3bf; }
+        .gamestation .offline { color: #58d4ef; font-weight: 700; }
+        .gamestation button, .gamestation entry {
+            background: #15181d;
+            color: #f5f7fa;
+            border: 1px solid #323943;
+            box-shadow: none;
+            border-radius: 8px;
+        }
+        .gamestation button:hover, .gamestation button:checked { background: #202831; }
+        .gamestation button:focus-visible, .gamestation entry:focus-within {
+            outline: 2px solid #58d4ef;
+            outline-offset: -2px;
+        }
+        .gamestation button:disabled { color: #89919d; }
+        .gamestation .game-card { padding: 5px 5px 9px; }
+        .gamestation .card-title { padding: 0 4px; font-weight: 600; }
+        .gamestation .game-cover { background: #111318; border-radius: 5px; }
+        .gamestation .featured-game { padding: 12px; }
+        .gamestation .indicator { padding: 6px; border-radius: 6px; }
+        .gamestation .pressed { background: #075985; color: white; }
+    )CSS", -1);
     gtk_style_context_add_provider_for_display(gtk_widget_get_display(window),
         GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
 
     auto* header = gtk_header_bar_new();
-    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), gtk_label_new(title));
+    auto* brand = gtk_label_new(nullptr);
+    gtk_label_set_markup(GTK_LABEL(brand), "Game<span foreground='#58d4ef'>Station</span>");
+    gtk_widget_add_css_class(brand, "brand");
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), brand);
     gtk_window_set_titlebar(GTK_WINDOW(window), header);
     auto* scroll = gtk_scrolled_window_new();
     auto* stack = GTK_STACK(gtk_stack_new());

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GameStation VERSION 0.1.0 LANGUAGES CXX)
+project(GameStation VERSION 0.2.0 LANGUAGES CXX)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.8)
