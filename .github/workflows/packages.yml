@@ -130,6 +130,9 @@ jobs:
             /usr/bin/python3 "$RUNNER_TEMP/click-play.py"
             for attempt in {1..40}; do
               if grep -q "Primeiro quadro SNES renderizado" "$log"; then
+                xdotool windowfocus --sync "$window"
+                xdotool key Escape
+                xdotool search --sync --onlyvisible --name "^GameStation$"
                 cat "$log"
                 exit 0
               fi
@@ -196,7 +199,7 @@ jobs:
           test "${#packages[@]}" -eq 3
           sha256sum "${packages[@]}" > SHA256SUMS
           cat > notes.md <<'NOTES'
-          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. Agora roda as ROMs locais do catálogo com o núcleo Snes9x 1.63, incluído sob sua licença de uso não comercial.
+          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. Agora roda as ROMs locais do catálogo com o núcleo Snes9x 1.63, incluído sob sua licença de uso não comercial. A partida roda em um processo separado para evitar travamentos no catálogo.
 
           - **.deb** para Ubuntu 24.04 e distribuições compatíveis
           - **.rpm** para Fedora 44 e versões compatíveis

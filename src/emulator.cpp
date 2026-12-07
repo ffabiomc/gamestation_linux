@@ -1,6 +1,7 @@
 #include "emulator.hpp"
 
 #include <glib.h>
+#include <unistd.h>
 #include <libretro.h>
 
 #include <algorithm>
@@ -55,7 +56,7 @@ struct Emulator::Session {
     bool video_initialized = false;
     bool audio_initialized = false;
     bool closing = false;
-    bool first_frame = true;
+    int ready_fd = -1;
     uint32_t pixel_format = SDL_PIXELFORMAT_RGB555;
     std::string rom_path;
     std::string save_dir;
@@ -67,6 +68,7 @@ struct Emulator::Session {
     double next_frame = 0;
 
     ~Session() {
+        if (ready_fd >= 0) close(ready_fd);
         if (game_loaded) {
             auto size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
             auto* data = static_cast<const char*>(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
@@ -126,9 +128,11 @@ struct Emulator::Session {
         SDL_RenderClear(s.renderer);
         SDL_RenderCopy(s.renderer, s.texture, nullptr, nullptr);
         SDL_RenderPresent(s.renderer);
-        if (s.first_frame) {
-            s.first_frame = false;
-            g_debug("Primeiro quadro SNES renderizado");
+        if (s.ready_fd >= 0) {
+            constexpr char ready[] = "GAMESTATION_READY\n";
+            [[maybe_unused]] auto sent = write(s.ready_fd, ready, sizeof ready - 1);
+            close(s.ready_fd);
+            s.ready_fd = -1;
         }
     }
 
@@ -177,8 +181,7 @@ struct Emulator::Session {
         window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                   960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
         if (!window) throw std::runtime_error(std::string("Não foi possível abrir a janela do jogo: ") + SDL_GetError());
-        renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
-        if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+        renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
         if (!renderer) throw std::runtime_error(std::string("Não foi possível iniciar o vídeo: ") + SDL_GetError());
         SDL_RenderSetLogicalSize(renderer, 320, 240);
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
@@ -241,12 +244,13 @@ Emulator::~Emulator() = default;
 
 bool Emulator::running() const { return session != nullptr; }
 
-void Emulator::start(const std::string& rom, const std::string& title, GamepadReader input) {
+void Emulator::start(const std::string& rom, const std::string& title, GamepadReader input, int ready_fd) {
     if (running()) {
         SDL_RaiseWindow(session->window);
         return;
     }
     auto next = std::make_unique<Session>();
+    next->ready_fd = ready_fd;
     next->load(rom, title, std::move(input));
     session = std::move(next);
 }

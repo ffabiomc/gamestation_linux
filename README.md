@@ -4,7 +4,7 @@ GameStation para Linux em C++17, GTK 4 e SDL2. A tela inicial baixa o mesmo
 [catálogo SNES publicado para Android](https://github.com/ffabiomc/gamestation/releases/tag/catalogo-snes-1.0.0),
 confere o SHA-256 e extrai os arquivos para o diretório de dados do usuário.
 Nas próximas aberturas, capas, busca e descrições usam o catálogo local.
-O botão **Jogar** abre a ROM local em uma janela do Snes9x. Use **Esc**
+O botão **Jogar** abre a ROM local em uma janela do Snes9x, em um processo separado da interface. Use **Esc**
 (com o teclado atribuído) ou feche a janela para voltar ao catálogo.
 O app preserva os saves internos dos jogos com SRAM ao fechar a partida.
 A importação de ROMs próprias e os estados de salvamento ainda serão integrados.

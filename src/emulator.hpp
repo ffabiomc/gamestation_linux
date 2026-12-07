@@ -15,7 +15,7 @@ public:
     Emulator();
     ~Emulator();
     bool running() const;
-    void start(const std::string& rom, const std::string& title, GamepadReader input);
+    void start(const std::string& rom, const std::string& title, GamepadReader input, int ready_fd);
     void handle_event(const SDL_Event& event);
     void tick();
 

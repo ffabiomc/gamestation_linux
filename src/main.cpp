@@ -1,5 +1,9 @@
 #include "catalog.hpp"
 #include "emulator.hpp"
+#include "playback.hpp"
+
+#include <cstdio>
+#include <unistd.h>
 
 #include <gtk/gtk.h>
 #include <curl/curl.h>
@@ -40,7 +44,6 @@ struct Device {
 };
 
 struct Controls {
-    std::unique_ptr<Emulator> emulator = std::make_unique<Emulator>();
     std::string config = std::string(g_get_user_config_dir()) + "/gamestation";
     std::array<std::string, 2> assigned{keyboard, disabled};
     std::array<guint, labels.size()> keys = defaults;
@@ -57,7 +60,6 @@ struct Controls {
 
     ~Controls() {
         if (timer) g_source_remove(timer);
-        emulator.reset();
         devices.clear();
         if (sdl) SDL_Quit();
     }
@@ -132,7 +134,7 @@ struct Controls {
                                std::string(name ? name : "Joystick USB") + " (" + std::to_string(slot) + ")",
                                std::move(pad)});
         }
-        refresh_selectors();
+        if (selectors[0]) refresh_selectors();
     }
 
     Buttons read(unsigned player, bool gameplay) const {
@@ -171,19 +173,14 @@ struct Controls {
     }
 
     void update() {
-        if (sdl || emulator->running()) {
+        if (sdl) {
             SDL_Event event{};
             bool topology_changed = false;
             while (SDL_PollEvent(&event)) {
-                emulator->handle_event(event);
                 if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED)
                     topology_changed = true;
             }
             if (topology_changed && sdl) discover();
-        }
-        if (emulator->running()) {
-            emulator->tick();
-            return;
         }
         for (unsigned player = 0; player < assigned.size(); ++player) {
             auto active = read(player, false);
@@ -266,10 +263,12 @@ void activate(GtkApplication* app, gpointer) {
     auto* scroll = gtk_scrolled_window_new();
     auto* stack = GTK_STACK(gtk_stack_new());
     gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(stack));
-    gtk_stack_add_titled(stack, create_catalog_page([state](const std::string& rom, const std::string& game) {
-        state->emulator->start(rom, game + " - SNES", [state](unsigned player) {
-            return state->read(player, true);
-        });
+    auto* playback = new Playback(GTK_WINDOW(window));
+    g_object_set_data_full(G_OBJECT(window), "playback", playback, [](gpointer data) {
+        delete static_cast<Playback*>(data);
+    });
+    gtk_stack_add_titled(stack, create_catalog_page([playback](const std::string& rom, const std::string& game) {
+        playback->start(rom, game + " - SNES");
     }), "catalog", "Catálogo");
     gtk_stack_add_titled(stack, scroll, "controls", "Controles");
     auto* switcher = GTK_STACK_SWITCHER(gtk_stack_switcher_new());
@@ -398,15 +397,44 @@ void activate(GtkApplication* app, gpointer) {
     state->refresh_keys();
     if (state->sdl) state->discover();
     else state->refresh_selectors();
-    state->timer = g_timeout_add(4, [](gpointer data) -> gboolean {
+    state->timer = g_timeout_add(16, [](gpointer data) -> gboolean {
         static_cast<Controls*>(data)->update();
         return G_SOURCE_CONTINUE;
     }, state);
     gtk_window_present(GTK_WINDOW(window));
 }
+int play_snes(const char* rom, const char* title) {
+    const int ready_fd = dup(STDOUT_FILENO);
+    if (ready_fd < 0 || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 1;
+    Controls controls;
+    controls.load();
+    controls.sdl = SDL_Init(SDL_INIT_GAMECONTROLLER) == 0;
+    if (controls.sdl) controls.discover();
+    Emulator emulator;
+    try {
+        emulator.start(rom, title, [&controls](unsigned player) { return controls.read(player, true); }, ready_fd);
+        while (emulator.running()) {
+            SDL_Event event{};
+            bool changed = false;
+            while (SDL_PollEvent(&event)) {
+                emulator.handle_event(event);
+                changed |= event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED;
+            }
+            if (changed && controls.sdl) controls.discover();
+            emulator.tick();
+            SDL_Delay(2);
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "GameStation SNES: %s\n", error.what());
+        return 1;
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
+    if (argc == 4 && g_strcmp0(argv[1], "--snes-player") == 0) return play_snes(argv[2], argv[3]);
     curl_global_init(CURL_GLOBAL_DEFAULT);
     auto* app = gtk_application_new("com.fabiomenezes.GameStation", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), nullptr);
