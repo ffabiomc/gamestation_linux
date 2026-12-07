@@ -235,6 +235,7 @@ void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
     gtk_box_append(GTK_BOX(info), description);
     std::error_code error;
     const bool available = safe_path(game.rom) && fs::is_regular_file(catalog.root / game.rom, error);
+    if (!available) g_message("ROM SNES ausente no catálogo: %s", game.rom.c_str());
     auto* status = label(available ? "Disponível offline" : "ROM indisponível no catálogo local",
                          available ? "offline" : "muted");
     gtk_box_append(GTK_BOX(info), status);
