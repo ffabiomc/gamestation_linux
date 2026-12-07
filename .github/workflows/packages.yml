@@ -83,7 +83,7 @@ jobs:
           PYTHON
           image=(dist/appimage/*.AppImage)
           "${image[0]}" --help
-          export G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software
+          export G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software SDL_VIDEODRIVER=x11
           timeout 30s xvfb-run -a bash -euxc '
             "$1" &
             app=$!
@@ -97,7 +97,7 @@ jobs:
             xdotool key Return
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
             sleep 0.4
-            xdotool key Return
+            xdotool mousemove --window "$window" 380 296 click 1
             game=$(xdotool search --sync --onlyvisible --name "^Jogo de teste .* SNES$")
             xdotool windowfocus --sync "$game"
             sleep 1

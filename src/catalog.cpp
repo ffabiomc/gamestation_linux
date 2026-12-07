@@ -197,7 +197,9 @@ GtkWidget* cover(const Catalog& catalog, const Game& game, int width, int height
 
 void return_to_catalog(Catalog& catalog) {
     gtk_stack_set_visible_child_name(catalog.pages, "browse");
-    gtk_window_set_title(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages))), "GameStation");
+    auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages)));
+    gtk_window_set_default_widget(window, nullptr);
+    gtk_window_set_title(window, "GameStation");
     if (catalog.return_focus) gtk_widget_grab_focus(catalog.return_focus);
 }
 
@@ -264,7 +266,9 @@ void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
 
     gtk_stack_set_visible_child_name(catalog.pages, "details");
     auto window_title = game.title + " — GameStation";
-    gtk_window_set_title(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages))), window_title.c_str());
+    auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages)));
+    gtk_window_set_title(window, window_title.c_str());
+    gtk_window_set_default_widget(window, available ? play : nullptr);
     gtk_widget_grab_focus(available ? play : catalog.back);
 }
 
