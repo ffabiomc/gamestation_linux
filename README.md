@@ -7,7 +7,11 @@ Nas próximas aberturas, capas, busca e descrições usam o catálogo local.
 O botão **Jogar** abre a ROM local em uma janela do Snes9x, em um processo separado da interface. Use **Esc**
 (com o teclado atribuído) ou feche a janela para voltar ao catálogo.
 O app preserva os saves internos dos jogos com SRAM ao fechar a partida.
-A importação de ROMs próprias e os estados de salvamento ainda serão integrados.
+**Continuar** recupera o ponto salvo mais recente. Ao sair normalmente, o
+GameStation salva o estado atual. **F5** grava um estado manual e **F9** recupera
+esse estado. **F11** alterna a tela cheia durante o jogo. Para já começar assim,
+marque **Abrir em tela cheia** nos detalhes. A importação de ROMs próprias
+ainda será integrada.
 
 O núcleo incluído é o [Snes9x 1.63](https://github.com/snes9xgit/snes9x/tree/1.63),
 distribuído sob sua licença para uso não comercial. A licença acompanha os pacotes.

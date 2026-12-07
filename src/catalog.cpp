@@ -57,8 +57,18 @@ struct Catalog {
     std::atomic<bool> extracting{false};
     bool running = false;
     guint timer = 0;
+    guint snapshot_timer = 0;
+    fs::path detail_rom;
+    GtkWidget* resume_button{};
+    bool start_fullscreen = false;
+
+    void stop_snapshot_timer() {
+        if (snapshot_timer) g_source_remove(snapshot_timer);
+        snapshot_timer = 0;
+    }
 
     ~Catalog() {
+        stop_snapshot_timer();
         if (timer) g_source_remove(timer);
     }
 };
@@ -196,6 +206,7 @@ GtkWidget* cover(const Catalog& catalog, const Game& game, int width, int height
 }
 
 void return_to_catalog(Catalog& catalog) {
+    catalog.stop_snapshot_timer();
     gtk_stack_set_visible_child_name(catalog.pages, "browse");
     auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages)));
     gtk_window_set_default_widget(window, nullptr);
@@ -204,6 +215,7 @@ void return_to_catalog(Catalog& catalog) {
 }
 
 void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
+    catalog.stop_snapshot_timer();
     catalog.return_focus = source;
     auto* box = GTK_BOX(catalog.details);
     while (auto* child = gtk_widget_get_first_child(catalog.details)) gtk_box_remove(box, child);
@@ -239,40 +251,66 @@ void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
     auto* status = label(available ? "Disponível offline" : "ROM indisponível no catálogo local",
                          available ? "offline" : "muted");
     gtk_box_append(GTK_BOX(info), status);
+    auto* actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(info), actions);
+    auto* resume = gtk_button_new_with_label("Continuar");
     auto* play = gtk_button_new_with_label("Jogar");
-    gtk_widget_set_halign(play, GTK_ALIGN_START);
     gtk_widget_set_sensitive(play, available);
-    gtk_box_append(GTK_BOX(info), play);
+    gtk_box_append(GTK_BOX(actions), resume);
+    gtk_box_append(GTK_BOX(actions), play);
+    catalog.resume_button = resume;
+    catalog.detail_rom = available ? catalog.root / game.rom : fs::path{};
+    gtk_widget_set_visible(resume, available && !resume_snapshot(catalog.detail_rom).empty());
+    if (available) {
+        catalog.snapshot_timer = g_timeout_add_seconds(1, [](gpointer data) -> gboolean {
+            auto& current = *static_cast<Catalog*>(data);
+            gtk_widget_set_visible(current.resume_button, !resume_snapshot(current.detail_rom).empty());
+            return G_SOURCE_CONTINUE;
+        }, &catalog);
+    }
+
+    auto* fullscreen = GTK_CHECK_BUTTON(gtk_check_button_new_with_label("Abrir em tela cheia"));
+    gtk_check_button_set_active(fullscreen, catalog.start_fullscreen);
+    g_signal_connect(fullscreen, "toggled", G_CALLBACK(+[](GtkCheckButton* button, gpointer data) {
+        static_cast<Catalog*>(data)->start_fullscreen = gtk_check_button_get_active(button);
+    }), &catalog);
+    gtk_box_append(GTK_BOX(info), GTK_WIDGET(fullscreen));
+    auto* shortcuts = label("F5 salvar  ·  F9 carregar  ·  F11 tela cheia", "muted");
+    gtk_label_set_wrap(GTK_LABEL(shortcuts), true);
+    gtk_box_append(GTK_BOX(info), shortcuts);
+
     auto* message = GTK_LABEL(label("", "muted"));
     gtk_label_set_wrap(message, true);
     gtk_box_append(GTK_BOX(info), GTK_WIDGET(message));
     struct Play {
         Catalog* catalog;
         GtkLabel* message;
-        Game game;
+        std::string title;
+        bool resume;
     };
-    g_object_set_data_full(G_OBJECT(play), "play", new Play{&catalog, message, game}, [](gpointer data) {
-        delete static_cast<Play*>(data);
-    });
-    g_signal_connect(play, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
-        auto& action = *static_cast<Play*>(g_object_get_data(G_OBJECT(button), "play"));
-        gtk_label_set_text(action.message, "");
-        try {
-            g_debug("Abrindo %s no Snes9x", action.game.title.c_str());
-            action.catalog->launch((action.catalog->root / action.game.rom).string(), action.game.title);
-            g_debug("Emulação iniciada");
-        } catch (const std::exception& error) {
-            gtk_label_set_text(action.message, error.what());
-            g_message("Falha ao iniciar o jogo: %s", error.what());
-        }
-    }), nullptr);
+    for (auto* button : {resume, play}) {
+        g_object_set_data_full(G_OBJECT(button), "play", new Play{&catalog, message, game.title, button == resume}, [](gpointer data) {
+            delete static_cast<Play*>(data);
+        });
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* selected, gpointer) {
+            auto& action = *static_cast<Play*>(g_object_get_data(G_OBJECT(selected), "play"));
+            gtk_label_set_text(action.message, "");
+            try {
+                action.catalog->launch(action.catalog->detail_rom.string(), action.title,
+                    {action.resume, action.catalog->start_fullscreen});
+            } catch (const std::exception& error) {
+                gtk_label_set_text(action.message, error.what());
+            }
+        }), nullptr);
+    }
 
     gtk_stack_set_visible_child_name(catalog.pages, "details");
     auto window_title = game.title + " — GameStation";
     auto* window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages)));
     gtk_window_set_title(window, window_title.c_str());
-    gtk_window_set_default_widget(window, available ? play : nullptr);
-    gtk_widget_grab_focus(available ? play : catalog.back);
+    auto* primary = gtk_widget_get_visible(resume) ? resume : available ? play : catalog.back;
+    gtk_window_set_default_widget(window, primary);
+    gtk_widget_grab_focus(primary);
 }
 
 GtkWidget* game_button(Catalog& catalog, const Game& game, bool featured) {

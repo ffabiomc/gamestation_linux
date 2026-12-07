@@ -85,11 +85,14 @@ jobs:
           "${image[0]}" --help
           export G_MESSAGES_DEBUG=all G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software SDL_VIDEODRIVER=x11
           cat > "$RUNNER_TEMP/click-play.py" <<'PYTHON'
+          import sys
           import time
           import pyatspi
 
+          name = sys.argv[1]
+
           def button(node):
-              if node.name == "Jogar" and "click" in [node.queryAction().getName(i) for i in range(node.queryAction().nActions)]:
+              if node.name == name and "click" in [node.queryAction().getName(i) for i in range(node.queryAction().nActions)]:
                   return node
               for child in node:
                   found = button(child)
@@ -111,10 +114,10 @@ jobs:
                   for child in node:
                       dump(child, depth + 1)
               dump(pyatspi.Registry.getDesktop(0))
-              raise RuntimeError("Botão Jogar indisponível na página de detalhes")
+              raise RuntimeError(f"Botão {name} indisponível na página de detalhes")
           PYTHON
           "${image[0]}" --appimage-extract > /dev/null
-          timeout 35s dbus-run-session -- xvfb-run -a bash -euxc '
+          timeout 60s dbus-run-session -- xvfb-run -a bash -euxc '
             log="$RUNNER_TEMP/snes-startup.log"
             "$1" > "$log" 2>&1 &
             app=$!
@@ -127,16 +130,38 @@ jobs:
             xdotool search --sync --onlyvisible --name "^GameStation$"
             xdotool key Return
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
-            /usr/bin/python3 "$RUNNER_TEMP/click-play.py"
+            wait_for() {
+              for attempt in {1..40}; do
+                if "$@"; then return 0; fi
+                sleep 0.2
+              done
+              cat "$log"
+              return 1
+            }
+            /usr/bin/python3 "$RUNNER_TEMP/click-play.py" Jogar
+            wait_for grep -q "Primeiro quadro SNES renderizado" "$log"
+            player=$(pgrep -P "$app" -f -- --snes-player)
+            game=$(xdotool search --onlyvisible --pid "$player" | head -1)
+            xdotool windowfocus --sync "$game"
+            xdotool key F5
+            saves="$XDG_DATA_HOME/gamestation/saves/snes"
+            wait_for test -s "$saves/snes-1.0.0-teste.sfc.manual.state"
+            xdotool key F9
+            wait_for grep -q "Estado restaurado" "$log"
+            xdotool key F11
+            wait_for grep -q "Tela cheia alternada" "$log"
+            xdotool keydown Escape
+            sleep 0.25
+            xdotool keyup Escape
+            wait_for test -s "$saves/snes-1.0.0-teste.sfc.resume.state"
+            xdotool windowfocus --sync "$window"
+            /usr/bin/python3 "$RUNNER_TEMP/click-play.py" Continuar
+            wait_for test -s "$saves/snes-1.0.0-teste.sfc.resume.state"
             for attempt in {1..40}; do
-              if grep -q "Primeiro quadro SNES renderizado" "$log"; then
-                xdotool windowfocus --sync "$window"
-                xdotool key Escape
-                xdotool search --sync --onlyvisible --name "^GameStation$"
+              if [[ $(grep -c "Primeiro quadro SNES renderizado" "$log") -ge 2 ]]; then
                 cat "$log"
                 exit 0
               fi
-              kill -0 "$app"
               sleep 0.2
             done
             cat "$log"
@@ -199,7 +224,7 @@ jobs:
           test "${#packages[@]}" -eq 3
           sha256sum "${packages[@]}" > SHA256SUMS
           cat > notes.md <<'NOTES'
-          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. Agora roda as ROMs locais do catálogo com o núcleo Snes9x 1.63, incluído sob sua licença de uso não comercial. A partida roda em um processo separado para evitar travamentos no catálogo.
+          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. Agora roda as ROMs locais do catálogo com o núcleo Snes9x 1.63, incluído sob sua licença de uso não comercial. Inclui estados de salvamento manual e automático, retomada do ponto salvo e tela cheia.
 
           - **.deb** para Ubuntu 24.04 e distribuições compatíveis
           - **.rpm** para Fedora 44 e versões compatíveis

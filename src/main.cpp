@@ -267,8 +267,8 @@ void activate(GtkApplication* app, gpointer) {
     g_object_set_data_full(G_OBJECT(window), "playback", playback, [](gpointer data) {
         delete static_cast<Playback*>(data);
     });
-    gtk_stack_add_titled(stack, create_catalog_page([playback](const std::string& rom, const std::string& game) {
-        playback->start(rom, game + " - SNES");
+    gtk_stack_add_titled(stack, create_catalog_page([playback](const std::string& rom, const std::string& game, SessionOptions options) {
+        playback->start(rom, game + " - SNES", options);
     }), "catalog", "Catálogo");
     gtk_stack_add_titled(stack, scroll, "controls", "Controles");
     auto* switcher = GTK_STACK_SWITCHER(gtk_stack_switcher_new());
@@ -403,7 +403,7 @@ void activate(GtkApplication* app, gpointer) {
     }, state);
     gtk_window_present(GTK_WINDOW(window));
 }
-int play_snes(const char* rom, const char* title) {
+int play_snes(const char* rom, const char* title, SessionOptions options) {
     const int ready_fd = dup(STDOUT_FILENO);
     if (ready_fd < 0 || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 1;
     Controls controls;
@@ -412,7 +412,7 @@ int play_snes(const char* rom, const char* title) {
     if (controls.sdl) controls.discover();
     Emulator emulator;
     try {
-        emulator.start(rom, title, [&controls](unsigned player) { return controls.read(player, true); }, ready_fd);
+        emulator.start(rom, title, [&controls](unsigned player) { return controls.read(player, true); }, ready_fd, options);
         while (emulator.running()) {
             SDL_Event event{};
             bool changed = false;
@@ -434,7 +434,9 @@ int play_snes(const char* rom, const char* title) {
 }
 
 int main(int argc, char** argv) {
-    if (argc == 4 && g_strcmp0(argv[1], "--snes-player") == 0) return play_snes(argv[2], argv[3]);
+    if (argc == 6 && g_strcmp0(argv[1], "--snes-player") == 0)
+        return play_snes(argv[2], argv[3],
+                         {g_strcmp0(argv[4], "resume") == 0, g_strcmp0(argv[5], "fullscreen") == 0});
     curl_global_init(CURL_GLOBAL_DEFAULT);
     auto* app = gtk_application_new("com.fabiomenezes.GameStation", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), nullptr);

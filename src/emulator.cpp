@@ -39,7 +39,8 @@ struct Emulator::Session {
     X(retro_set_audio_sample) X(retro_set_audio_sample_batch) X(retro_set_input_poll) \
     X(retro_set_input_state) X(retro_init) X(retro_deinit) X(retro_get_system_info) \
     X(retro_load_game) X(retro_unload_game) X(retro_get_system_av_info) X(retro_run) \
-    X(retro_set_controller_port_device) X(retro_get_memory_data) X(retro_get_memory_size)
+    X(retro_set_controller_port_device) X(retro_get_memory_data) X(retro_get_memory_size) \
+    X(retro_serialize_size) X(retro_serialize) X(retro_unserialize)
 #define GS_DECLARE(name) decltype(&::name) name = nullptr;
     GS_CORE_API(GS_DECLARE)
 #undef GS_DECLARE
@@ -56,6 +57,9 @@ struct Emulator::Session {
     bool video_initialized = false;
     bool audio_initialized = false;
     bool closing = false;
+    bool played = false;
+    std::string state_header;
+    std::string window_title;
     int ready_fd = -1;
     uint32_t pixel_format = SDL_PIXELFORMAT_RGB555;
     std::string rom_path;
@@ -70,6 +74,13 @@ struct Emulator::Session {
     ~Session() {
         if (ready_fd >= 0) close(ready_fd);
         if (game_loaded) {
+            if (played) {
+                try {
+                    save_state(false);
+                } catch (const std::exception& error) {
+                    g_warning("Não foi possível salvar o ponto de retomada: %s", error.what());
+                }
+            }
             auto size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
             auto* data = static_cast<const char*>(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM));
             if (data && size && !g_file_set_contents(save_path.c_str(), data, size, nullptr))
@@ -166,9 +177,43 @@ struct Emulator::Session {
             throw std::runtime_error("A versão do núcleo Snes9x é incompatível.");
     }
 
-    void load(const std::string& path, const std::string& title, GamepadReader reader) {
+    void save_state(bool manual) {
+        const auto size = retro_serialize_size();
+        if (!size || size > 32 * 1024 * 1024) throw std::runtime_error("Estado SNES indisponível.");
+        std::string buffer = state_header;
+        buffer.resize(state_header.size() + size);
+        if (!retro_serialize(buffer.data() + state_header.size(), size))
+            throw std::runtime_error("O Snes9x não conseguiu salvar o estado.");
+        const auto path = snapshot_path(rom_path, manual);
+        if (!g_file_set_contents_full(path.c_str(), buffer.data(), buffer.size(),
+                                      G_FILE_SET_CONTENTS_CONSISTENT, 0600, nullptr))
+            throw std::runtime_error("Não foi possível gravar o estado no disco.");
+    }
+
+    void restore_state(const fs::path& path) {
+        const auto size = retro_serialize_size();
+        std::error_code error;
+        if (!size || size > 32 * 1024 * 1024 ||
+            fs::file_size(path, error) != state_header.size() + size || error)
+            throw std::runtime_error("Estado salvo ausente ou incompatível.");
+        std::string buffer(state_header.size() + size, '\0');
+        std::ifstream file(path, std::ios::binary);
+        if (!file.read(buffer.data(), buffer.size()) ||
+            buffer.compare(0, state_header.size(), state_header) != 0 ||
+            !retro_unserialize(buffer.data() + state_header.size(), size))
+            throw std::runtime_error("Não foi possível restaurar o estado deste jogo.");
+        if (audio) SDL_ClearQueuedAudio(audio);
+    }
+
+    void notify(const char* message) {
+        g_debug("%s", message);
+        SDL_SetWindowTitle(window, (window_title + " · " + message).c_str());
+    }
+
+    void load(const std::string& path, const std::string& title, GamepadReader reader, SessionOptions options) {
         active = this;
         rom_path = path;
+        window_title = title;
         input = std::move(reader);
         save_dir = (fs::path(g_get_user_data_dir()) / "gamestation" / "saves" / "snes").string();
         fs::create_directories(save_dir);
@@ -179,7 +224,8 @@ struct Emulator::Session {
         video_initialized = true;
         audio_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO) == 0;
         window = SDL_CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+                                  960, 720, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
+                                  (options.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
         if (!window) throw std::runtime_error(std::string("Não foi possível abrir a janela do jogo: ") + SDL_GetError());
         renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
         if (!renderer) throw std::runtime_error(std::string("Não foi possível iniciar o vídeo: ") + SDL_GetError());
@@ -201,15 +247,17 @@ struct Emulator::Session {
         initialized = true;
         retro_system_info system{};
         retro_get_system_info(&system);
-        if (!system.need_fullpath) {
-            auto size = fs::file_size(path);
-            if (!size || size > 32 * 1024 * 1024)
-                throw std::runtime_error("Tamanho de ROM SNES inválido.");
-            rom.resize(size);
-            std::ifstream file(path, std::ios::binary);
-            if (!file.read(rom.data(), rom.size())) throw std::runtime_error("Não foi possível ler a ROM.");
-        }
-        retro_game_info game{rom_path.c_str(), rom.empty() ? nullptr : rom.data(), rom.size(), nullptr};
+        const auto rom_size = fs::file_size(path);
+        if (!rom_size || rom_size > 32 * 1024 * 1024)
+            throw std::runtime_error("Tamanho de ROM SNES inválido.");
+        rom.resize(rom_size);
+        std::ifstream rom_file(path, std::ios::binary);
+        if (!rom_file.read(rom.data(), rom.size())) throw std::runtime_error("Não foi possível ler a ROM.");
+        std::unique_ptr<char, decltype(&g_free)> checksum(g_compute_checksum_for_data(
+            G_CHECKSUM_SHA256, reinterpret_cast<const guchar*>(rom.data()), rom.size()), g_free);
+        state_header = std::string("GameStation-SNES9x-1.63:") + checksum.get() + "\n";
+        retro_game_info game{rom_path.c_str(), system.need_fullpath ? nullptr : rom.data(),
+                             system.need_fullpath ? 0 : rom.size(), nullptr};
         if (!retro_load_game(&game)) throw std::runtime_error("O Snes9x não conseguiu abrir esta ROM.");
         game_loaded = true;
         for (unsigned port = 0; port < controls.size(); ++port)
@@ -221,6 +269,7 @@ struct Emulator::Session {
             save.seekg(0);
             save.read(static_cast<char*>(memory), size);
         }
+        if (options.resume) restore_state(resume_snapshot(rom_path));
         retro_system_av_info av{};
         retro_get_system_av_info(&av);
         if (av.timing.fps > 0) period_us = 1000000.0 / av.timing.fps;
@@ -244,22 +293,49 @@ Emulator::~Emulator() = default;
 
 bool Emulator::running() const { return session != nullptr; }
 
-void Emulator::start(const std::string& rom, const std::string& title, GamepadReader input, int ready_fd) {
+void Emulator::start(const std::string& rom, const std::string& title, GamepadReader input, int ready_fd, SessionOptions options) {
     if (running()) {
         SDL_RaiseWindow(session->window);
         return;
     }
     auto next = std::make_unique<Session>();
     next->ready_fd = ready_fd;
-    next->load(rom, title, std::move(input));
+    next->load(rom, title, std::move(input), options);
     session = std::move(next);
 }
 
 void Emulator::handle_event(const SDL_Event& event) {
-    if (session && (event.type == SDL_QUIT ||
+    if (!session) return;
+    const auto window_id = SDL_GetWindowID(session->window);
+    if (event.type == SDL_QUIT ||
         (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE &&
-         event.window.windowID == SDL_GetWindowID(session->window))))
+         event.window.windowID == window_id))
         session->closing = true;
+    if (event.type != SDL_KEYDOWN || event.key.repeat || event.key.windowID != window_id) return;
+    try {
+        switch (event.key.keysym.sym) {
+        case SDLK_F5:
+            if (!session->played) break;
+            session->save_state(true);
+            session->notify("Estado salvo");
+            break;
+        case SDLK_F9:
+            session->restore_state(snapshot_path(session->rom_path, true));
+            session->notify("Estado restaurado");
+            break;
+        case SDLK_F11: {
+            const bool fullscreen = SDL_GetWindowFlags(session->window) & SDL_WINDOW_FULLSCREEN;
+            if (SDL_SetWindowFullscreen(session->window, fullscreen ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP) != 0)
+                session->notify("Tela cheia indisponível");
+            else
+                g_debug("Tela cheia alternada");
+            break;
+        }
+        default: break;
+        }
+    } catch (const std::exception& error) {
+        session->notify(error.what());
+    }
 }
 
 void Emulator::tick() {
@@ -277,5 +353,6 @@ void Emulator::tick() {
         return;
     }
     session->retro_run();
+    session->played = true;
     session->next_frame = std::max(now - session->period_us, session->next_frame + session->period_us);
 }

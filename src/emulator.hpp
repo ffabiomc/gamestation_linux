@@ -1,5 +1,7 @@
 #pragma once
 
+#include "session_options.hpp"
+
 #include <SDL.h>
 
 #include <array>
@@ -15,7 +17,7 @@ public:
     Emulator();
     ~Emulator();
     bool running() const;
-    void start(const std::string& rom, const std::string& title, GamepadReader input, int ready_fd);
+    void start(const std::string& rom, const std::string& title, GamepadReader input, int ready_fd, SessionOptions options);
     void handle_event(const SDL_Event& event);
     void tick();
 

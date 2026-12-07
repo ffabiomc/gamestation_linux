@@ -11,6 +11,7 @@ struct Playback::State : std::enable_shared_from_this<State> {
     bool tried_x11 = false;
     std::string rom;
     std::string title;
+    SessionOptions options;
 
     explicit State(GtkWindow* parent) { g_weak_ref_init(&window, G_OBJECT(parent)); }
     ~State() {
@@ -39,7 +40,8 @@ struct Playback::State : std::enable_shared_from_this<State> {
         if (!executable) throw std::runtime_error("Não foi possível localizar o executável do GameStation.");
         auto* launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE);
         if (x11) g_subprocess_launcher_setenv(launcher, "SDL_VIDEODRIVER", "x11", TRUE);
-        const char* args[]{executable.get(), "--snes-player", rom.c_str(), title.c_str(), nullptr};
+        const char* args[]{executable.get(), "--snes-player", rom.c_str(), title.c_str(), options.resume ? "resume" : "new",
+                           options.fullscreen ? "fullscreen" : "window", nullptr};
         GError* error = nullptr;
         process = g_subprocess_launcher_spawnv(launcher, args, &error);
         g_object_unref(launcher);
@@ -104,9 +106,10 @@ Playback::~Playback() {
     if (state->process && !state->ready) g_subprocess_force_exit(state->process);
 }
 
-void Playback::start(const std::string& rom, const std::string& title) {
+void Playback::start(const std::string& rom, const std::string& title, SessionOptions options) {
     if (state->process) throw std::runtime_error("Já existe uma partida aberta ou iniciando.");
     state->rom = rom;
     state->title = title;
+    state->options = options;
     state->launch(false);
 }
