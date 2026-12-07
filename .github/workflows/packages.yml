@@ -224,7 +224,15 @@ jobs:
           test "${#packages[@]}" -eq 3
           sha256sum "${packages[@]}" > SHA256SUMS
           cat > notes.md <<'NOTES'
-          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. Agora roda as ROMs locais do catálogo com o núcleo Snes9x 1.63, incluído sob sua licença de uso não comercial. Inclui estados de salvamento manual e automático, retomada do ponto salvo e tela cheia.
+          Versão estável do GameStation Linux x86_64 para a biblioteca SNES.
+
+          - Catálogo offline compartilhado com a versão Android, com capas, categorias e busca
+          - Núcleo Snes9x 1.63 integrado sob licença para uso não comercial
+          - Teclado e joysticks USB configuráveis para dois jogadores
+          - Salvamento automático ao sair, F5 para salvar, F9 para carregar e F11 para alternar a tela cheia
+          - Atualização sobre versões anteriores com reaproveitamento do catálogo e dos saves
+
+          ## Pacotes
 
           - **.deb** para Ubuntu 24.04 e distribuições compatíveis
           - **.rpm** para Fedora 44 e versões compatíveis
@@ -232,4 +240,7 @@ jobs:
           NOTES
           gh release create "$tag" "${packages[@]}" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "GameStation Linux $VERSION" --notes-file notes.md --prerelease
+            --title "GameStation Linux $VERSION" --notes-file notes.md --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+            --json url,isDraft,isPrerelease,assets \
+            --jq '{url, isDraft, isPrerelease, assets: [.assets[].name]}'
