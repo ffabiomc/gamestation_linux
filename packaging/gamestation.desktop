@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GameStation
+Comment=Catálogo de jogos retrô
+Exec=gamestation
+Icon=gamestation
+Terminal=false
+Categories=Game;Emulator;

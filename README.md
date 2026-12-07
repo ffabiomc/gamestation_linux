@@ -39,3 +39,17 @@ Clique em uma tecla para remapear a ação. Se a nova tecla já estiver em uso,
 as duas ações trocam de tecla. **Restaurar teclas padrão** recupera a tabela acima.
 As atribuições e teclas são salvas em `$XDG_CONFIG_HOME/gamestation/controls.ini`
 ou, por padrão, `~/.config/gamestation/controls.ini`.
+
+## Pacotes para Linux
+
+As [releases](https://github.com/ffabiomc/gamestation_linux/releases) disponibilizam
+pacotes para x86_64. A primeira versão é uma prévia do catálogo e dos controles.
+
+- **Fedora 44:** `sudo dnf install ./gamestation-*.rpm`
+- **Ubuntu 24.04:** `sudo apt install ./gamestation_*.deb`
+- **AppImage:** use `chmod +x GameStation-*-x86_64.AppImage` e execute o arquivo.
+  Se o sistema estiver sem FUSE, execute com `--appimage-extract-and-run`.
+  A base de compilação do AppImage é o Ubuntu 24.04.
+
+O GitHub Actions compila os três pacotes e publica uma release com
+`SHA256SUMS` quando a versão de `CMakeLists.txt` ainda não está publicada.

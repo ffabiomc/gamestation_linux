@@ -1,0 +1,135 @@
+name: Pacotes e release Linux
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-packages-${{ github.ref }}
+
+jobs:
+  deb-appimage:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev xvfb xauth
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build --parallel
+      - name: Read package version
+        id: metadata
+        run: |
+          version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build and verify DEB
+        run: |
+          cpack --config build/CPackConfig.cmake -G DEB -B dist/deb
+          dpkg-deb --info dist/deb/*.deb
+          sudo apt-get install -y "$PWD"/dist/deb/*.deb
+          gamestation --help
+      - name: Build AppImage
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          ARCH: x86_64
+        run: |
+          cmake --install build --prefix "$PWD/AppDir/usr"
+          curl --fail --show-error --silent --location --retry 3 \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
+            --output linuxdeploy-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage
+          mkdir -p dist/appimage
+          export OUTPUT="$PWD/dist/appimage/GameStation-${VERSION}-x86_64.AppImage"
+          ./linuxdeploy-x86_64.AppImage --appdir "$PWD/AppDir" --output appimage
+          test -s "$OUTPUT"
+          chmod +x "$OUTPUT"
+      - name: Verify AppImage startup
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          GSK_RENDERER: cairo
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/gamestation-data"
+          mkdir -p "$XDG_DATA_HOME/gamestation/snes-1.0.0"
+          echo '{"jogos":[]}' > "$XDG_DATA_HOME/gamestation/snes-1.0.0/catalogo.json"
+          image=(dist/appimage/*.AppImage)
+          "${image[0]}" --help
+          status=0
+          timeout 10s xvfb-run -a "${image[0]}" || status=$?
+          test "$status" -eq 124
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb-appimage
+          if-no-files-found: error
+          path: |
+            dist/deb/*.deb
+            dist/appimage/*.AppImage
+
+  rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y git gcc-c++ cmake make rpm-build gtk4-devel SDL2-devel libcurl-devel libarchive-devel json-glib-devel
+      - uses: actions/checkout@v4
+      - name: Build and verify RPM
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build --parallel
+          cpack --config build/CPackConfig.cmake -G RPM -B dist
+          rpm -qpi dist/*.rpm
+          dnf install -y ./dist/*.rpm
+          gamestation --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          if-no-files-found: error
+          path: dist/*.rpm
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [deb-appimage, rpm]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.deb-appimage.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: dist
+      - name: Publish versioned release
+        working-directory: dist
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release $tag já existe."
+            exit 0
+          fi
+          mapfile -t packages < <(find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) | sort)
+          test "${#packages[@]}" -eq 3
+          sha256sum "${packages[@]}" > SHA256SUMS
+          cat > notes.md <<'NOTES'
+          Prévia do GameStation para Linux x86_64. Inclui catálogo SNES offline, busca e configuração de teclado e joysticks. A emulação ainda está em desenvolvimento.
+
+          - **.deb** para Ubuntu 24.04 e distribuições compatíveis
+          - **.rpm** para Fedora 44 e versões compatíveis
+          - **AppImage** para execução portátil em sistemas compatíveis com Ubuntu 24.04
+          NOTES
+          gh release create "$tag" "${packages[@]}" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "GameStation Linux $VERSION" --notes-file notes.md --prerelease
