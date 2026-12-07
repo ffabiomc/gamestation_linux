@@ -98,14 +98,22 @@ jobs:
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
             sleep 0.4
             xdotool mousemove --window "$window" 380 296 click 1
-            game=$(xdotool search --sync --onlyvisible --name "^Jogo de teste .* SNES$")
+            game=""
+            for attempt in {1..40}; do
+              game=$(xdotool search --name "^Jogo de teste .* SNES$" 2>/dev/null) || true
+              if [[ -n "$game" ]]; then
+                break
+              fi
+              sleep 0.2
+            done
+            test -n "$game"
             xdotool windowfocus --sync "$game"
             sleep 1
             xdotool keydown Escape
             sleep 0.2
             xdotool keyup Escape
             for attempt in {1..20}; do
-              if ! xdotool search --onlyvisible --name "^Jogo de teste .* SNES$"; then
+              if ! xdotool getwindowname "$game" >/dev/null 2>&1; then
                 exit 0
               fi
               sleep 0.2
