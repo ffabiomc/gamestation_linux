@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev xvfb xauth xdotool
+          sudo apt-get install -y libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev xvfb xauth xdotool at-spi2-core python3-pyatspi
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -84,7 +84,29 @@ jobs:
           image=(dist/appimage/*.AppImage)
           "${image[0]}" --help
           export G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software SDL_VIDEODRIVER=x11
-          timeout 30s xvfb-run -a bash -euxc '
+          cat > "$RUNNER_TEMP/click-play.py" <<'PYTHON'
+          import time
+          import pyatspi
+
+          def button(node):
+              if node.name == "Jogar" and node.getRole() == pyatspi.ROLE_PUSH_BUTTON:
+                  return node
+              for child in node:
+                  found = button(child)
+                  if found is not None:
+                      return found
+              return None
+
+          for _ in range(40):
+              play = button(pyatspi.Registry.getDesktop(0))
+              if play is not None and play.getState().contains(pyatspi.STATE_ENABLED):
+                  assert play.queryAction().doAction(0)
+                  break
+              time.sleep(0.2)
+          else:
+              raise RuntimeError("Botão Jogar indisponível na página de detalhes")
+          PYTHON
+          timeout 35s dbus-run-session -- xvfb-run -a bash -euxc '
             "$1" &
             app=$!
             trap "kill $app 2>/dev/null || true" EXIT
@@ -96,8 +118,7 @@ jobs:
             xdotool search --sync --onlyvisible --name "^GameStation$"
             xdotool key Return
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
-            sleep 0.4
-            xdotool mousemove --window "$window" 380 296 click 1
+            /usr/bin/python3 "$RUNNER_TEMP/click-play.py"
             game=""
             for attempt in {1..40}; do
               game=$(xdotool search --name "^Jogo de teste .* SNES$" 2>/dev/null) || true
