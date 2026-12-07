@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GameStation VERSION 0.2.0 LANGUAGES CXX)
+project(GameStation VERSION 0.3.0 LANGUAGES CXX)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.8)
@@ -7,10 +7,28 @@ pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2>=2.0.14)
 
 pkg_check_modules(CATALOG REQUIRED IMPORTED_TARGET libcurl>=7.85 libarchive json-glib-1.0)
 
-add_executable(gamestation src/main.cpp src/catalog.cpp)
+add_executable(gamestation src/main.cpp src/catalog.cpp src/emulator.cpp)
 target_compile_features(gamestation PRIVATE cxx_std_17)
 target_compile_options(gamestation PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(gamestation PRIVATE PkgConfig::GTK4 PkgConfig::SDL2 PkgConfig::CATALOG)
+include(FetchContent)
+FetchContent_Declare(snes9x
+    GIT_REPOSITORY https://github.com/snes9xgit/snes9x.git
+    GIT_TAG 921f9f7b83660eb44ad263022a57a4a029057c37
+)
+FetchContent_MakeAvailable(snes9x)
+find_program(GNU_MAKE NAMES gmake make REQUIRED)
+set(SNES_CORE ${CMAKE_CURRENT_BINARY_DIR}/snes9x_libretro.so)
+add_custom_command(OUTPUT "${SNES_CORE}"
+    COMMAND "${GNU_MAKE}" -C "${snes9x_SOURCE_DIR}/libretro" -j2 platform=unix
+    COMMAND "${CMAKE_COMMAND}" -E copy "${snes9x_SOURCE_DIR}/libretro/snes9x_libretro.so" "${SNES_CORE}"
+    VERBATIM
+)
+add_custom_target(snes_core DEPENDS "${SNES_CORE}")
+add_dependencies(gamestation snes_core)
+target_include_directories(gamestation PRIVATE "${snes9x_SOURCE_DIR}/libretro")
+install(FILES "${SNES_CORE}" DESTINATION lib/gamestation)
+install(FILES "${snes9x_SOURCE_DIR}/LICENSE" DESTINATION share/doc/gamestation RENAME Snes9x-LICENSE)
 install(TARGETS gamestation RUNTIME DESTINATION bin)
 
 install(FILES packaging/gamestation.desktop DESTINATION share/applications)

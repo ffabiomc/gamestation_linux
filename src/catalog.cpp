@@ -30,6 +30,7 @@ struct Game {
     std::string description;
     std::string genre;
     std::string cover;
+    std::string rom;
 };
 
 struct Category {
@@ -38,6 +39,7 @@ struct Category {
 };
 
 struct Catalog {
+    LaunchGame launch;
     fs::path root = fs::path(g_get_user_data_dir()) / "gamestation" / "snes-1.0.0";
     GtkProgressBar* progress{};
     GtkLabel* status{};
@@ -229,13 +231,35 @@ void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
     auto* description = label(game.description.c_str());
     gtk_label_set_wrap(GTK_LABEL(description), true);
     gtk_box_append(GTK_BOX(info), description);
-    auto* status = label("Disponível offline", "offline");
+    std::error_code error;
+    const bool available = safe_path(game.rom) && fs::is_regular_file(catalog.root / game.rom, error);
+    auto* status = label(available ? "Disponível offline" : "ROM indisponível no catálogo local",
+                         available ? "offline" : "muted");
     gtk_box_append(GTK_BOX(info), status);
     auto* play = gtk_button_new_with_label("Jogar");
     gtk_widget_set_halign(play, GTK_ALIGN_START);
-    gtk_widget_set_sensitive(play, false);
+    gtk_widget_set_sensitive(play, available);
     gtk_box_append(GTK_BOX(info), play);
-    gtk_box_append(GTK_BOX(info), label("Emulador SNES em desenvolvimento", "muted"));
+    auto* message = GTK_LABEL(label("", "muted"));
+    gtk_label_set_wrap(message, true);
+    gtk_box_append(GTK_BOX(info), GTK_WIDGET(message));
+    struct Play {
+        Catalog* catalog;
+        GtkLabel* message;
+        Game game;
+    };
+    g_object_set_data_full(G_OBJECT(play), "play", new Play{&catalog, message, game}, [](gpointer data) {
+        delete static_cast<Play*>(data);
+    });
+    g_signal_connect(play, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+        auto& action = *static_cast<Play*>(g_object_get_data(G_OBJECT(button), "play"));
+        gtk_label_set_text(action.message, "");
+        try {
+            action.catalog->launch((action.catalog->root / action.game.rom).string(), action.game.title);
+        } catch (const std::exception& error) {
+            gtk_label_set_text(action.message, error.what());
+        }
+    }), nullptr);
 
     gtk_stack_set_visible_child_name(catalog.pages, "details");
     auto window_title = game.title + " — GameStation";
@@ -314,7 +338,8 @@ void display_games(Catalog& catalog) {
             json_object_get_string_member_with_default(item, "titulo", ""),
             json_object_get_string_member_with_default(item, "descricao", ""),
             json_object_get_string_member_with_default(item, "genero", "Outros jogos"),
-            json_object_get_string_member_with_default(item, "capa", "")
+            json_object_get_string_member_with_default(item, "capa", ""),
+            json_object_get_string_member_with_default(item, "caminho_rom", "")
         };
         if (game.title.empty()) continue;
         if (!catalog.featured) {
@@ -389,9 +414,10 @@ void begin(GtkWidget* page) {
 }
 }
 
-GtkWidget* create_catalog_page() {
+GtkWidget* create_catalog_page(LaunchGame launch) {
     auto* page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     auto* catalog = new Catalog;
+    catalog->launch = std::move(launch);
     g_object_set_data_full(G_OBJECT(page), "catalog", catalog, [](gpointer data) {
         delete static_cast<Catalog*>(data);
     });

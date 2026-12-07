@@ -1,4 +1,5 @@
 #include "catalog.hpp"
+#include "emulator.hpp"
 
 #include <gtk/gtk.h>
 #include <curl/curl.h>
@@ -29,7 +30,7 @@ constexpr std::array<SDL_GameControllerButton, labels.size()> buttons{
     SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
     SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_GUIDE
 };
-using Buttons = std::array<bool, labels.size()>;
+using Buttons = GamepadState;
 using Pad = std::unique_ptr<SDL_GameController, decltype(&SDL_GameControllerClose)>;
 
 struct Device {
@@ -39,6 +40,7 @@ struct Device {
 };
 
 struct Controls {
+    std::unique_ptr<Emulator> emulator = std::make_unique<Emulator>();
     std::string config = std::string(g_get_user_config_dir()) + "/gamestation";
     std::array<std::string, 2> assigned{keyboard, disabled};
     std::array<guint, labels.size()> keys = defaults;
@@ -55,6 +57,7 @@ struct Controls {
 
     ~Controls() {
         if (timer) g_source_remove(timer);
+        emulator.reset();
         devices.clear();
         if (sdl) SDL_Quit();
     }
@@ -132,37 +135,65 @@ struct Controls {
         refresh_selectors();
     }
 
+    Buttons read(unsigned player, bool gameplay) const {
+        Buttons active{};
+        if (assigned[player] == keyboard) {
+            if (!gameplay) return pressed;
+            if (!SDL_GetKeyboardFocus()) return active;
+            auto* down = SDL_GetKeyboardState(nullptr);
+            for (unsigned i = 0; i < keys.size(); ++i) {
+                const char* name = gdk_keyval_name(keys[i]);
+                auto key = name ? SDL_GetKeyFromName(name) : SDLK_UNKNOWN;
+                switch (keys[i]) {
+                case GDK_KEY_Shift_R: key = SDLK_RSHIFT; break;
+                case GDK_KEY_Shift_L: key = SDLK_LSHIFT; break;
+                case GDK_KEY_Return: key = SDLK_RETURN; break;
+                case GDK_KEY_space: key = SDLK_SPACE; break;
+                default: break;
+                }
+                auto code = SDL_GetScancodeFromKey(key);
+                if (code != SDL_SCANCODE_UNKNOWN) active[i] = down[code];
+            }
+        }
+        for (const auto& device : devices) {
+            if (assigned[player] != device.id) continue;
+            for (unsigned i = 0; i < buttons.size(); ++i)
+                active[i] = SDL_GameControllerGetButton(device.pad.get(), buttons[i]);
+            const auto x = SDL_GameControllerGetAxis(device.pad.get(), SDL_CONTROLLER_AXIS_LEFTX);
+            const auto y = SDL_GameControllerGetAxis(device.pad.get(), SDL_CONTROLLER_AXIS_LEFTY);
+            active[0] |= y < -16000;
+            active[1] |= y > 16000;
+            active[2] |= x < -16000;
+            active[3] |= x > 16000;
+            break;
+        }
+        return active;
+    }
+
     void update() {
-        if (sdl) {
+        if (sdl || emulator->running()) {
             SDL_Event event{};
             bool topology_changed = false;
             while (SDL_PollEvent(&event)) {
+                emulator->handle_event(event);
                 if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED)
                     topology_changed = true;
             }
-            if (topology_changed) discover();
+            if (topology_changed && sdl) discover();
+        }
+        if (emulator->running()) {
+            emulator->tick();
+            return;
         }
         for (unsigned player = 0; player < assigned.size(); ++player) {
-            Buttons active{};
-            if (assigned[player] == keyboard) active = pressed;
-            for (const auto& device : devices) {
-                if (assigned[player] != device.id) continue;
-                for (unsigned i = 0; i < buttons.size(); ++i)
-                    active[i] = SDL_GameControllerGetButton(device.pad.get(), buttons[i]);
-                const auto x = SDL_GameControllerGetAxis(device.pad.get(), SDL_CONTROLLER_AXIS_LEFTX);
-                const auto y = SDL_GameControllerGetAxis(device.pad.get(), SDL_CONTROLLER_AXIS_LEFTY);
-                active[0] |= y < -16000;
-                active[1] |= y > 16000;
-                active[2] |= x < -16000;
-                active[3] |= x > 16000;
-                break;
-            }
+            auto active = read(player, false);
             for (unsigned i = 0; i < active.size(); ++i) {
                 if (active[i]) gtk_widget_add_css_class(indicators[player][i], "pressed");
                 else gtk_widget_remove_css_class(indicators[player][i], "pressed");
             }
         }
     }
+
 };
 
 void activate(GtkApplication* app, gpointer) {
@@ -235,7 +266,11 @@ void activate(GtkApplication* app, gpointer) {
     auto* scroll = gtk_scrolled_window_new();
     auto* stack = GTK_STACK(gtk_stack_new());
     gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(stack));
-    gtk_stack_add_titled(stack, create_catalog_page(), "catalog", "Catálogo");
+    gtk_stack_add_titled(stack, create_catalog_page([state](const std::string& rom, const std::string& game) {
+        state->emulator->start(rom, game + " — SNES", [state](unsigned player) {
+            return state->read(player, true);
+        });
+    }), "catalog", "Catálogo");
     gtk_stack_add_titled(stack, scroll, "controls", "Controles");
     auto* switcher = GTK_STACK_SWITCHER(gtk_stack_switcher_new());
     gtk_stack_switcher_set_stack(switcher, stack);
@@ -363,7 +398,7 @@ void activate(GtkApplication* app, gpointer) {
     state->refresh_keys();
     if (state->sdl) state->discover();
     else state->refresh_selectors();
-    state->timer = g_timeout_add(16, [](gpointer data) -> gboolean {
+    state->timer = g_timeout_add(4, [](gpointer data) -> gboolean {
         static_cast<Controls*>(data)->update();
         return G_SOURCE_CONTINUE;
     }, state);

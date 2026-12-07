@@ -2,4 +2,9 @@
 
 #include <gtk/gtk.h>
 
-GtkWidget* create_catalog_page();
+#include <functional>
+#include <string>
+
+using LaunchGame = std::function<void(const std::string&, const std::string&)>;
+
+GtkWidget* create_catalog_page(LaunchGame launch);

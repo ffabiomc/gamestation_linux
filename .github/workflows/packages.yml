@@ -61,10 +61,29 @@ jobs:
         run: |
           export XDG_DATA_HOME="$RUNNER_TEMP/gamestation-data"
           mkdir -p "$XDG_DATA_HOME/gamestation/snes-1.0.0"
-          echo '{"jogos":[{"titulo":"Jogo de teste","genero":"Plataforma","descricao":"Catálogo de teste"}]}' > "$XDG_DATA_HOME/gamestation/snes-1.0.0/catalogo.json"
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["XDG_DATA_HOME"]) / "gamestation/snes-1.0.0"
+          rom = bytearray(32768)
+          # Original LoROM fixture. Clear forced blank, then loop.
+          program = bytes.fromhex("78 a9 0f 8d 00 21 80 fe")
+          rom[:len(program)] = program
+          rom[0x7fc0:0x7fd5] = b"GAMESTATION TEST".ljust(21, b" ")
+          rom[0x7fd5:0x7fdc] = bytes([0x20, 0, 5, 0, 1, 0x33, 0])
+          rom[0x7ffc:0x7ffe] = bytes([0, 0x80])
+          checksum = (sum(rom) + 510) & 0xffff
+          rom[0x7fdc:0x7fe0] = (checksum ^ 0xffff).to_bytes(2, "little") + checksum.to_bytes(2, "little")
+          (root / "teste.sfc").write_bytes(rom)
+          (root / "catalogo.json").write_text(json.dumps({"jogos": [{
+              "titulo": "Jogo de teste", "genero": "Plataforma", "caminho_rom": "teste.sfc"
+          }]}), encoding="utf-8")
+          PYTHON
           image=(dist/appimage/*.AppImage)
           "${image[0]}" --help
-          export G_DEBUG=fatal-criticals
+          export G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software
           timeout 30s xvfb-run -a bash -euc '
             "$1" &
             app=$!
@@ -77,6 +96,20 @@ jobs:
             xdotool search --sync --onlyvisible --name "^GameStation$"
             xdotool key Return
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
+            xdotool key Tab Return
+            game=$(xdotool search --sync --onlyvisible --name "^Jogo de teste .* SNES$")
+            xdotool windowfocus --sync "$game"
+            sleep 1
+            xdotool keydown Escape
+            sleep 0.2
+            xdotool keyup Escape
+            for attempt in {1..20}; do
+              if ! xdotool search --onlyvisible --name "^Jogo de teste .* SNES$"; then
+                exit 0
+              fi
+              sleep 0.2
+            done
+            exit 1
           ' smoke "${image[0]}"
       - uses: actions/upload-artifact@v4
         with:
@@ -135,7 +168,7 @@ jobs:
           test "${#packages[@]}" -eq 3
           sha256sum "${packages[@]}" > SHA256SUMS
           cat > notes.md <<'NOTES'
-          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. A emulação ainda está em desenvolvimento.
+          Prévia do GameStation para Linux x86_64. Inclui interface escura, catálogo SNES offline por categorias, capas clicáveis, página de detalhes, busca e configuração de controles. Agora roda as ROMs locais do catálogo com o núcleo Snes9x 1.63, incluído sob sua licença de uso não comercial.
 
           - **.deb** para Ubuntu 24.04 e distribuições compatíveis
           - **.rpm** para Fedora 44 e versões compatíveis

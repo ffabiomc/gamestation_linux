@@ -4,18 +4,24 @@ GameStation para Linux em C++17, GTK 4 e SDL2. A tela inicial baixa o mesmo
 [catálogo SNES publicado para Android](https://github.com/ffabiomc/gamestation/releases/tag/catalogo-snes-1.0.0),
 confere o SHA-256 e extrai os arquivos para o diretório de dados do usuário.
 Nas próximas aberturas, capas, busca e descrições usam o catálogo local.
-A execução dos jogos e a importação de ROMs próprias ainda serão integradas.
+O botão **Jogar** abre a ROM local em uma janela do Snes9x. Use **Esc**
+(com o teclado atribuído) ou feche a janela para voltar ao catálogo.
+O app preserva os saves internos dos jogos com SRAM ao fechar a partida.
+A importação de ROMs próprias e os estados de salvamento ainda serão integrados.
+
+O núcleo incluído é o [Snes9x 1.63](https://github.com/snes9xgit/snes9x/tree/1.63),
+distribuído sob sua licença para uso não comercial. A licença acompanha os pacotes.
 
 ## Compilar no Fedora
 
 ```sh
-sudo dnf install gcc-c++ cmake pkgconf-pkg-config gtk4-devel SDL2-devel libcurl-devel libarchive-devel json-glib-devel
+sudo dnf install gcc-c++ cmake git make pkgconf-pkg-config gtk4-devel SDL2-devel libcurl-devel libarchive-devel json-glib-devel
 cmake -S . -B build
 cmake --build build
 ./build/gamestation
 ```
 
-No Debian ou Ubuntu, instale `build-essential cmake pkg-config libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev`
+No Debian ou Ubuntu, instale `build-essential cmake git pkg-config libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev`
 pelo APT e execute os mesmos comandos de compilação.
 
 ## Controles
@@ -43,7 +49,7 @@ ou, por padrão, `~/.config/gamestation/controls.ini`.
 ## Pacotes para Linux
 
 As [releases](https://github.com/ffabiomc/gamestation_linux/releases) disponibilizam
-pacotes para x86_64. A primeira versão é uma prévia do catálogo e dos controles.
+pacotes para x86_64. Os pacotes incluem o núcleo de emulação SNES.
 
 - **Fedora 44:** `sudo dnf install ./gamestation-*.rpm`
 - **Ubuntu 24.04:** `sudo apt install ./gamestation_*.deb`
