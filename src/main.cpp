@@ -1,0 +1,331 @@
+#include <gtk/gtk.h>
+#include <SDL.h>
+
+#include <array>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+constexpr const char* title = "GameStation";
+constexpr auto keyboard = "teclado";
+constexpr auto disabled = "desativado";
+constexpr std::array<const char*, 13> labels{
+    "↑", "↓", "←", "→", "B", "A", "Y", "X", "L", "R", "Start", "Select", "Menu"
+};
+constexpr std::array<guint, labels.size()> defaults{
+    GDK_KEY_Up, GDK_KEY_Down, GDK_KEY_Left, GDK_KEY_Right,
+    GDK_KEY_z, GDK_KEY_x, GDK_KEY_a, GDK_KEY_s,
+    GDK_KEY_q, GDK_KEY_w, GDK_KEY_Return, GDK_KEY_Shift_R, GDK_KEY_Escape
+};
+constexpr std::array<SDL_GameControllerButton, labels.size()> buttons{
+    SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+    SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+    SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B,
+    SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+    SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+    SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_GUIDE
+};
+using Buttons = std::array<bool, labels.size()>;
+using Pad = std::unique_ptr<SDL_GameController, decltype(&SDL_GameControllerClose)>;
+
+struct Device {
+    std::string id;
+    std::string name;
+    Pad pad;
+};
+
+struct Controls {
+    std::string config = std::string(g_get_user_config_dir()) + "/gamestation";
+    std::array<std::string, 2> assigned{keyboard, disabled};
+    std::array<guint, labels.size()> keys = defaults;
+    Buttons pressed{};
+    int editing = -1;
+    bool syncing = false;
+    bool sdl = false;
+    GtkLabel* status{};
+    std::array<GtkComboBoxText*, 2> selectors{};
+    std::array<GtkButton*, labels.size()> mappings{};
+    std::array<std::array<GtkWidget*, labels.size()>, 2> indicators{};
+    std::vector<Device> devices;
+    guint timer = 0;
+
+    ~Controls() {
+        if (timer) g_source_remove(timer);
+        devices.clear();
+        if (sdl) SDL_Quit();
+    }
+
+    void load() {
+        auto* file = g_key_file_new();
+        if (g_key_file_load_from_file(file, (config + "/controls.ini").c_str(), G_KEY_FILE_NONE, nullptr)) {
+            for (unsigned i = 0; i < assigned.size(); ++i) {
+                auto* value = g_key_file_get_string(file, "Jogadores", std::to_string(i + 1).c_str(), nullptr);
+                if (value) assigned[i] = value;
+                g_free(value);
+            }
+            for (unsigned i = 0; i < keys.size(); ++i) {
+                auto value = g_key_file_get_uint64(file, "Teclado", std::to_string(i).c_str(), nullptr);
+                if (value && value <= G_MAXUINT) keys[i] = static_cast<guint>(value);
+            }
+        }
+        g_key_file_unref(file);
+    }
+
+    void save() {
+        auto* file = g_key_file_new();
+        for (unsigned i = 0; i < assigned.size(); ++i)
+            g_key_file_set_string(file, "Jogadores", std::to_string(i + 1).c_str(), assigned[i].c_str());
+        for (unsigned i = 0; i < keys.size(); ++i)
+            g_key_file_set_uint64(file, "Teclado", std::to_string(i).c_str(), keys[i]);
+        if (g_mkdir_with_parents(config.c_str(), 0700) != 0 ||
+            !g_key_file_save_to_file(file, (config + "/controls.ini").c_str(), nullptr))
+            gtk_label_set_text(status, "Não foi possível salvar as configurações.");
+        g_key_file_unref(file);
+    }
+
+    void refresh_keys() {
+        for (unsigned i = 0; i < keys.size(); ++i) {
+            const char* key = gdk_keyval_name(keys[i]);
+            gtk_button_set_label(mappings[i], static_cast<int>(i) == editing ? "Pressione uma tecla…" : (key ? key : "—"));
+        }
+    }
+
+    void refresh_selectors() {
+        syncing = true;
+        for (unsigned i = 0; i < selectors.size(); ++i) {
+            auto* selector = selectors[i];
+            gtk_combo_box_text_remove_all(selector);
+            gtk_combo_box_text_append(selector, disabled, "Desativado");
+            gtk_combo_box_text_append(selector, keyboard, "Teclado");
+            for (const auto& device : devices)
+                gtk_combo_box_text_append(selector, device.id.c_str(), device.name.c_str());
+            if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(selector), assigned[i].c_str())) {
+                gtk_combo_box_text_append(selector, assigned[i].c_str(), "Joystick desconectado");
+                gtk_combo_box_set_active_id(GTK_COMBO_BOX(selector), assigned[i].c_str());
+            }
+        }
+        syncing = false;
+    }
+
+    void discover() {
+        devices.clear();
+        for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+            Pad pad(SDL_GameControllerOpen(i), SDL_GameControllerClose);
+            if (!pad) continue;
+            auto* joystick = SDL_GameControllerGetJoystick(pad.get());
+            char guid[33]{};
+            SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(joystick), guid, sizeof guid);
+            const char* serial = SDL_GameControllerGetSerial(pad.get());
+            std::string prefix = std::string(guid) + "/" + (serial ? serial : "");
+            unsigned slot = 1;
+            for (const auto& device : devices)
+                if (device.id.rfind(prefix + "/", 0) == 0) ++slot;
+            const char* name = SDL_GameControllerName(pad.get());
+            devices.push_back({prefix + "/" + std::to_string(slot),
+                               std::string(name ? name : "Joystick USB") + " (" + std::to_string(slot) + ")",
+                               std::move(pad)});
+        }
+        refresh_selectors();
+    }
+
+    void update() {
+        if (sdl) {
+            SDL_Event event{};
+            bool topology_changed = false;
+            while (SDL_PollEvent(&event)) {
+                if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED)
+                    topology_changed = true;
+            }
+            if (topology_changed) discover();
+        }
+        for (unsigned player = 0; player < assigned.size(); ++player) {
+            Buttons active{};
+            if (assigned[player] == keyboard) active = pressed;
+            for (const auto& device : devices) {
+                if (assigned[player] != device.id) continue;
+                for (unsigned i = 0; i < buttons.size(); ++i)
+                    active[i] = SDL_GameControllerGetButton(device.pad.get(), buttons[i]);
+                const auto x = SDL_GameControllerGetAxis(device.pad.get(), SDL_CONTROLLER_AXIS_LEFTX);
+                const auto y = SDL_GameControllerGetAxis(device.pad.get(), SDL_CONTROLLER_AXIS_LEFTY);
+                active[0] |= y < -16000;
+                active[1] |= y > 16000;
+                active[2] |= x < -16000;
+                active[3] |= x > 16000;
+                break;
+            }
+            for (unsigned i = 0; i < active.size(); ++i) {
+                if (active[i]) gtk_widget_add_css_class(indicators[player][i], "pressed");
+                else gtk_widget_remove_css_class(indicators[player][i], "pressed");
+            }
+        }
+    }
+};
+
+void activate(GtkApplication* app, gpointer) {
+    if (auto* existing = gtk_application_get_active_window(app)) {
+        gtk_window_present(existing);
+        return;
+    }
+
+    auto* state = new Controls;
+    state->load();
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    state->sdl = SDL_Init(SDL_INIT_GAMECONTROLLER) == 0;
+    auto* window = gtk_application_window_new(app);
+    g_object_set_data_full(G_OBJECT(window), "controls", state, [](gpointer data) {
+        delete static_cast<Controls*>(data);
+    });
+    gtk_window_set_title(GTK_WINDOW(window), title);
+    gtk_window_set_default_size(GTK_WINDOW(window), 720, 560);
+
+    auto* css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css, ".indicator { padding: 6px; border-radius: 6px; }"
+        ".pressed { background: #075985; color: white; }", -1);
+    gtk_style_context_add_provider_for_display(gtk_widget_get_display(window),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    auto* header = gtk_header_bar_new();
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), gtk_label_new(title));
+    gtk_window_set_titlebar(GTK_WINDOW(window), header);
+    auto* scroll = gtk_scrolled_window_new();
+    gtk_window_set_child(GTK_WINDOW(window), scroll);
+    auto* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    for (auto setter : {gtk_widget_set_margin_start, gtk_widget_set_margin_end,
+                        gtk_widget_set_margin_top, gtk_widget_set_margin_bottom})
+        setter(content, 20);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), content);
+
+    auto* heading = gtk_label_new("Configurações de controle · SNES");
+    gtk_widget_add_css_class(heading, "title-1");
+    gtk_label_set_xalign(GTK_LABEL(heading), 0);
+    gtk_box_append(GTK_BOX(content), heading);
+
+    for (unsigned i = 0; i < state->selectors.size(); ++i) {
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_append(GTK_BOX(row), gtk_label_new(i == 0 ? "Jogador 1" : "Jogador 2"));
+        auto* selector = gtk_combo_box_text_new();
+        gtk_widget_set_hexpand(selector, true);
+        state->selectors[i] = GTK_COMBO_BOX_TEXT(selector);
+        gtk_box_append(GTK_BOX(row), selector);
+        gtk_box_append(GTK_BOX(content), row);
+
+        auto* indicators = gtk_flow_box_new();
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(indicators), GTK_SELECTION_NONE);
+        gtk_widget_set_can_focus(indicators, false);
+        gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(indicators), labels.size());
+        for (unsigned j = 0; j < labels.size(); ++j) {
+            auto* indicator = gtk_label_new(labels[j]);
+            gtk_widget_add_css_class(indicator, "indicator");
+            state->indicators[i][j] = indicator;
+            gtk_flow_box_append(GTK_FLOW_BOX(indicators), indicator);
+        }
+        gtk_box_append(GTK_BOX(content), indicators);
+        g_signal_connect(selector, "changed", G_CALLBACK(+[](GtkComboBox* box, gpointer data) {
+            auto& controls = *static_cast<Controls*>(data);
+            const char* id = gtk_combo_box_get_active_id(box);
+            if (controls.syncing || !id) return;
+            unsigned player = box == GTK_COMBO_BOX(controls.selectors[0]) ? 0 : 1;
+            controls.assigned[player] = id;
+            if (controls.assigned[1 - player] == id && controls.assigned[player] != disabled)
+                controls.assigned[1 - player] = disabled;
+            controls.refresh_selectors();
+            controls.save();
+        }), state);
+    }
+
+    auto* grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid), true);
+    gtk_box_append(GTK_BOX(content), grid);
+    for (unsigned i = 0; i < labels.size(); ++i) {
+        int column = static_cast<int>(i % 2) * 2;
+        int row = static_cast<int>(i / 2);
+        gtk_grid_attach(GTK_GRID(grid), gtk_label_new(labels[i]), column, row, 1, 1);
+        auto* button = gtk_button_new();
+        state->mappings[i] = GTK_BUTTON(button);
+        g_object_set_data(G_OBJECT(button), "action", GUINT_TO_POINTER(i));
+        g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkButton* selected, gpointer data) {
+            auto& controls = *static_cast<Controls*>(data);
+            controls.editing = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(selected), "action"));
+            controls.refresh_keys();
+        }), state);
+        gtk_grid_attach(GTK_GRID(grid), button, column + 1, row, 1, 1);
+    }
+
+    auto* restore = gtk_button_new_with_label("Restaurar teclas padrão");
+    g_signal_connect(restore, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+        auto& controls = *static_cast<Controls*>(data);
+        controls.keys = defaults;
+        controls.editing = -1;
+        controls.pressed.fill(false);
+        controls.refresh_keys();
+        controls.save();
+    }), state);
+    gtk_box_append(GTK_BOX(content), restore);
+    state->status = GTK_LABEL(gtk_label_new(state->sdl
+        ? "Pressione os botões para testar. Selecione uma tecla acima para alterá-la."
+        : "Joystick indisponível. O teclado continua ativo."));
+    gtk_label_set_wrap(state->status, true);
+    gtk_box_append(GTK_BOX(content), GTK_WIDGET(state->status));
+
+    auto* controller = gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
+    gtk_widget_add_controller(window, controller);
+    g_signal_connect(controller, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key,
+            guint, GdkModifierType, gpointer data) -> gboolean {
+        auto& controls = *static_cast<Controls*>(data);
+        key = gdk_keyval_to_lower(key);
+        if (controls.editing >= 0) {
+            auto& selected = controls.keys[controls.editing];
+            for (auto& binding : controls.keys)
+                if (&binding != &selected && binding == key) {
+                    binding = selected;
+                    break;
+                }
+            selected = key;
+            controls.editing = -1;
+            controls.pressed.fill(false);
+            controls.refresh_keys();
+            controls.save();
+            return TRUE;
+        }
+        auto* focus = gtk_window_get_focus(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(controls.status))));
+        if (focus && (GTK_IS_COMBO_BOX(focus) || gtk_widget_get_ancestor(focus, GTK_TYPE_COMBO_BOX))) return FALSE;
+        for (unsigned i = 0; i < controls.keys.size(); ++i)
+            if (controls.keys[i] == key) {
+                controls.pressed[i] = true;
+                return TRUE;
+            }
+        return FALSE;
+    }), state);
+    g_signal_connect(controller, "key-released", G_CALLBACK(+[](GtkEventControllerKey*, guint key,
+            guint, GdkModifierType, gpointer data) {
+        auto& controls = *static_cast<Controls*>(data);
+        for (unsigned i = 0; i < controls.keys.size(); ++i)
+            if (controls.keys[i] == gdk_keyval_to_lower(key)) controls.pressed[i] = false;
+    }), state);
+    g_signal_connect(window, "notify::is-active", G_CALLBACK(+[](GtkWindow* current, GParamSpec*, gpointer data) {
+        if (!gtk_window_is_active(current)) static_cast<Controls*>(data)->pressed.fill(false);
+    }), state);
+
+    state->refresh_keys();
+    if (state->sdl) state->discover();
+    else state->refresh_selectors();
+    state->timer = g_timeout_add(16, [](gpointer data) -> gboolean {
+        static_cast<Controls*>(data)->update();
+        return G_SOURCE_CONTINUE;
+    }, state);
+    gtk_window_present(GTK_WINDOW(window));
+}
+}
+
+int main(int argc, char** argv) {
+    auto* app = gtk_application_new("com.fabiomenezes.GameStation", G_APPLICATION_DEFAULT_FLAGS);
+    g_signal_connect(app, "activate", G_CALLBACK(activate), nullptr);
+    int result = g_application_run(G_APPLICATION(app), argc, argv);
+    g_object_unref(app);
+    return result;
+}
