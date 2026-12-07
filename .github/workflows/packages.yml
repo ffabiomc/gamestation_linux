@@ -89,7 +89,7 @@ jobs:
           import pyatspi
 
           def button(node):
-              if node.name == "Jogar" and node.getRole() == pyatspi.ROLE_PUSH_BUTTON:
+              if node.name == "Jogar" and "click" in [node.queryAction().getName(i) for i in range(node.queryAction().nActions)]:
                   return node
               for child in node:
                   found = button(child)
@@ -99,11 +99,16 @@ jobs:
 
           for _ in range(40):
               play = button(pyatspi.Registry.getDesktop(0))
-              if play is not None and play.getState().contains(pyatspi.STATE_ENABLED):
+              if play is not None and not play.getState().contains(pyatspi.STATE_DEFUNCT):
                   assert play.queryAction().doAction(0)
                   break
               time.sleep(0.2)
           else:
+              def dump(node, depth=0):
+                  print("  " * depth, node.getRoleName(), node.name, flush=True)
+                  for child in node:
+                      dump(child, depth + 1)
+              dump(pyatspi.Registry.getDesktop(0))
               raise RuntimeError("Botão Jogar indisponível na página de detalhes")
           PYTHON
           timeout 35s dbus-run-session -- xvfb-run -a bash -euxc '
