@@ -267,7 +267,7 @@ void activate(GtkApplication* app, gpointer) {
     auto* stack = GTK_STACK(gtk_stack_new());
     gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(stack));
     gtk_stack_add_titled(stack, create_catalog_page([state](const std::string& rom, const std::string& game) {
-        state->emulator->start(rom, game + " — SNES", [state](unsigned player) {
+        state->emulator->start(rom, game + " - SNES", [state](unsigned player) {
             return state->read(player, true);
         });
     }), "catalog", "Catálogo");
