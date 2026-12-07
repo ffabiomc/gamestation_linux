@@ -1,4 +1,7 @@
+#include "catalog.hpp"
+
 #include <gtk/gtk.h>
+#include <curl/curl.h>
 #include <SDL.h>
 
 #include <array>
@@ -190,7 +193,13 @@ void activate(GtkApplication* app, gpointer) {
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), gtk_label_new(title));
     gtk_window_set_titlebar(GTK_WINDOW(window), header);
     auto* scroll = gtk_scrolled_window_new();
-    gtk_window_set_child(GTK_WINDOW(window), scroll);
+    auto* stack = GTK_STACK(gtk_stack_new());
+    gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(stack));
+    gtk_stack_add_titled(stack, create_catalog_page(), "catalog", "Catálogo");
+    gtk_stack_add_titled(stack, scroll, "controls", "Controles");
+    auto* switcher = GTK_STACK_SWITCHER(gtk_stack_switcher_new());
+    gtk_stack_switcher_set_stack(switcher, stack);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), GTK_WIDGET(switcher));
     auto* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     for (auto setter : {gtk_widget_set_margin_start, gtk_widget_set_margin_end,
                         gtk_widget_set_margin_top, gtk_widget_set_margin_bottom})
@@ -273,7 +282,7 @@ void activate(GtkApplication* app, gpointer) {
 
     auto* controller = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_CAPTURE);
-    gtk_widget_add_controller(window, controller);
+    gtk_widget_add_controller(scroll, controller);
     g_signal_connect(controller, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint key,
             guint, GdkModifierType, gpointer data) -> gboolean {
         auto& controls = *static_cast<Controls*>(data);
@@ -323,6 +332,7 @@ void activate(GtkApplication* app, gpointer) {
 }
 
 int main(int argc, char** argv) {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
     auto* app = gtk_application_new("com.fabiomenezes.GameStation", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(activate), nullptr);
     int result = g_application_run(G_APPLICATION(app), argc, argv);

@@ -1,19 +1,21 @@
 # GameStation Linux
 
-Primeira etapa do GameStation para Linux em C++17, GTK 4 e SDL2. Esta versão
-abre a tela de configuração e teste de controles SNES. A biblioteca de ROMs,
-o instalador do catálogo offline e a emulação ainda serão integrados.
+GameStation para Linux em C++17, GTK 4 e SDL2. A tela inicial baixa o mesmo
+[catálogo SNES publicado para Android](https://github.com/ffabiomc/gamestation/releases/tag/catalogo-snes-1.0.0),
+confere o SHA-256 e extrai os arquivos para o diretório de dados do usuário.
+Nas próximas aberturas, capas, busca e descrições usam o catálogo local.
+A execução dos jogos e a importação de ROMs próprias ainda serão integradas.
 
 ## Compilar no Fedora
 
 ```sh
-sudo dnf install gcc-c++ cmake pkgconf-pkg-config gtk4-devel SDL2-devel
+sudo dnf install gcc-c++ cmake pkgconf-pkg-config gtk4-devel SDL2-devel libcurl-devel libarchive-devel json-glib-devel
 cmake -S . -B build
 cmake --build build
 ./build/gamestation
 ```
 
-No Debian ou Ubuntu, instale `build-essential cmake pkg-config libgtk-4-dev libsdl2-dev`
+No Debian ou Ubuntu, instale `build-essential cmake pkg-config libgtk-4-dev libsdl2-dev libcurl4-openssl-dev libarchive-dev libjson-glib-dev`
 pelo APT e execute os mesmos comandos de compilação.
 
 ## Controles
