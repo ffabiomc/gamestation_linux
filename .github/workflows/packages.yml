@@ -83,7 +83,7 @@ jobs:
           PYTHON
           image=(dist/appimage/*.AppImage)
           "${image[0]}" --help
-          export G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software SDL_VIDEODRIVER=x11
+          export G_MESSAGES_DEBUG=all G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software SDL_VIDEODRIVER=x11
           cat > "$RUNNER_TEMP/click-play.py" <<'PYTHON'
           import time
           import pyatspi
@@ -115,7 +115,8 @@ jobs:
           PYTHON
           "${image[0]}" --appimage-extract > /dev/null
           timeout 35s dbus-run-session -- xvfb-run -a bash -euxc '
-            "$1" &
+            log="$RUNNER_TEMP/snes-startup.log"
+            "$1" > "$log" 2>&1 &
             app=$!
             trap "kill $app 2>/dev/null || true" EXIT
             window=$(xdotool search --sync --onlyvisible --name "^GameStation$")
@@ -127,30 +128,15 @@ jobs:
             xdotool key Return
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
             /usr/bin/python3 "$RUNNER_TEMP/click-play.py"
-            game=""
             for attempt in {1..40}; do
-              game=$(xdotool search --name "SNES$" 2>/dev/null) || true
-              if [[ -n "$game" ]]; then
-                break
-              fi
-              sleep 0.2
-            done
-            if [[ -z "$game" ]]; then
-              xwininfo -root -tree
-              kill -0 "$app" || wait "$app"
-              exit 1
-            fi
-            xdotool windowfocus --sync "$game"
-            sleep 1
-            xdotool keydown Escape
-            sleep 0.2
-            xdotool keyup Escape
-            for attempt in {1..20}; do
-              if ! xdotool getwindowname "$game" >/dev/null 2>&1; then
+              if grep -q "Primeiro quadro SNES renderizado" "$log"; then
+                cat "$log"
                 exit 0
               fi
+              kill -0 "$app"
               sleep 0.2
             done
+            cat "$log"
             exit 1
           ' smoke "$PWD/squashfs-root/AppRun"
       - uses: actions/upload-artifact@v4

@@ -258,9 +258,9 @@ void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
         auto& action = *static_cast<Play*>(g_object_get_data(G_OBJECT(button), "play"));
         gtk_label_set_text(action.message, "");
         try {
-            g_message("Abrindo %s no Snes9x", action.game.title.c_str());
+            g_debug("Abrindo %s no Snes9x", action.game.title.c_str());
             action.catalog->launch((action.catalog->root / action.game.rom).string(), action.game.title);
-            g_message("Emulação iniciada");
+            g_debug("Emulação iniciada");
         } catch (const std::exception& error) {
             gtk_label_set_text(action.message, error.what());
             g_message("Falha ao iniciar o jogo: %s", error.what());

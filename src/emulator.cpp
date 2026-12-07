@@ -55,6 +55,7 @@ struct Emulator::Session {
     bool video_initialized = false;
     bool audio_initialized = false;
     bool closing = false;
+    bool first_frame = true;
     uint32_t pixel_format = SDL_PIXELFORMAT_RGB555;
     std::string rom_path;
     std::string save_dir;
@@ -125,6 +126,10 @@ struct Emulator::Session {
         SDL_RenderClear(s.renderer);
         SDL_RenderCopy(s.renderer, s.texture, nullptr, nullptr);
         SDL_RenderPresent(s.renderer);
+        if (s.first_frame) {
+            s.first_frame = false;
+            g_debug("Primeiro quadro SNES renderizado");
+        }
     }
 
     static size_t samples(const int16_t* data, size_t count) {
