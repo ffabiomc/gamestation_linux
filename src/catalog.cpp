@@ -258,13 +258,14 @@ void open_details(Catalog& catalog, const Game& game, GtkWidget* source) {
             action.catalog->launch((action.catalog->root / action.game.rom).string(), action.game.title);
         } catch (const std::exception& error) {
             gtk_label_set_text(action.message, error.what());
+            g_message("Falha ao iniciar o jogo: %s", error.what());
         }
     }), nullptr);
 
     gtk_stack_set_visible_child_name(catalog.pages, "details");
     auto window_title = game.title + " — GameStation";
     gtk_window_set_title(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(catalog.pages))), window_title.c_str());
-    gtk_widget_grab_focus(catalog.back);
+    gtk_widget_grab_focus(available ? play : catalog.back);
 }
 
 GtkWidget* game_button(Catalog& catalog, const Game& game, bool featured) {

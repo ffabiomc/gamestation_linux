@@ -15,6 +15,7 @@ include(FetchContent)
 FetchContent_Declare(snes9x
     GIT_REPOSITORY https://github.com/snes9xgit/snes9x.git
     GIT_TAG 921f9f7b83660eb44ad263022a57a4a029057c37
+    GIT_SUBMODULES ""
 )
 FetchContent_MakeAvailable(snes9x)
 find_program(GNU_MAKE NAMES gmake make REQUIRED)

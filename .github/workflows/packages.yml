@@ -84,7 +84,7 @@ jobs:
           image=(dist/appimage/*.AppImage)
           "${image[0]}" --help
           export G_DEBUG=fatal-criticals SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software
-          timeout 30s xvfb-run -a bash -euc '
+          timeout 30s xvfb-run -a bash -euxc '
             "$1" &
             app=$!
             trap "kill $app 2>/dev/null || true" EXIT
@@ -96,7 +96,8 @@ jobs:
             xdotool search --sync --onlyvisible --name "^GameStation$"
             xdotool key Return
             xdotool search --sync --onlyvisible --name "^Jogo de teste .* GameStation$"
-            xdotool key Tab Return
+            sleep 0.4
+            xdotool key Return
             game=$(xdotool search --sync --onlyvisible --name "^Jogo de teste .* SNES$")
             xdotool windowfocus --sync "$game"
             sleep 1
